@@ -1,0 +1,48 @@
+namespace app.domain.entropy
+
+fn close(a: f64, b: f64, eps: f64) -> bool {
+    let d = a - b
+    if d < 0.0 { -d } else { d } < eps
+}
+
+test "very strong tier at 85 bits" {
+    assert get_strength(85.0) == .VeryStrong
+}
+
+test "known value 16 chars from pool 95" {
+    let e = calculate_bits("aaaaaaaaaaaaaaaa", 95)
+    assert e >= 104.0 && e < 106.0
+    assert close(e, 16.0 * std.f64.log2(95.0), 0.000001)
+}
+
+test "empty password and empty pool are zero" {
+    assert calculate_bits("", 95) == 0.0
+    assert calculate_bits("abc", 0) == 0.0
+}
+
+test "strength boundaries" {
+    assert get_strength(0.0) == .Weak
+    assert get_strength(39.999) == .Weak
+    assert get_strength(40.0) == .Fair
+    assert get_strength(59.999) == .Fair
+    assert get_strength(60.0) == .Strong
+    assert get_strength(79.999) == .Strong
+    assert get_strength(80.0) == .VeryStrong
+    assert get_strength(200.0) == .VeryStrong
+}
+
+test "passphrase thresholds mirror Android" {
+    let per_word = std.f64.log2(2053.0)
+    assert get_strength(per_word * 3.0) == .Weak
+    assert get_strength(per_word * 4.0) == .Fair
+    assert get_strength(per_word * 6.0) == .Strong
+    assert get_strength(per_word * 8.0) == .VeryStrong
+    assert close(passphrase_bits(2053, 5), per_word * 5.0, 0.000001)
+    assert passphrase_bits(0, 5) == 0.0
+}
+
+test "preview bits for password and passphrase" {
+    assert close(preview_bits(false, 16, 5, 2053, 88), 16.0 * std.f64.log2(88.0), 0.000001)
+    assert preview_bits(false, 16, 5, 2053, 0) == 0.0
+    assert close(preview_bits(true, 16, 5, 2053, 0), std.f64.log2(2053.0) * 5.0, 0.000001)
+}

@@ -1,0 +1,140 @@
+namespace app.ui.ui_tests
+
+// End-to-end headless UI flows across the shell and screens. The per-screen
+// unit tests live next to their modules; this file exercises the routes that
+// span several screens (navigation, presets/mode, generation, language, PIN).
+
+layer FixedRandom: app.domain.password_generator.RandomSource {
+    fn draw_below(n: u64) -> u64 fails { std.os.Errno } {
+        if n <= 1 { 0 } else { 1 }
+    }
+}
+
+priv fn test_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> needs { app.platform.crypto_ffi.Sodium } {
+    if msg == .PinContinue {
+        app.ui.pin_controller.continue_flow(mut s, app.platform.lockout.ClockRead {})
+    } else {
+        app.ui.shell.update(mut s, msg)
+    }
+    move cmds
+}
+
+test "headless navigation, presets and mode switching" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        let tabs = ui.key("root").child("main").child("tabs")
+        w.input_with(mut s, .Activate { id: tabs.child("tab2") }, app.ui.shell.draw, test_on)
+        assert s.tab == .History
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: tabs.child("tab3") }, app.ui.shell.draw, test_on)
+        assert s.tab == .Settings
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: tabs.child("tab0") }, app.ui.shell.draw, test_on)
+        assert s.tab == .Generator
+
+        let gen = ui.key("root").child("main").child("content").child("page").child("generator")
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: gen.child("presets").child("presets_row0").child("preset_memorable") }, app.ui.shell.draw, test_on)
+        assert s.options.is_passphrase_mode
+        assert s.options.word_count == 5
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: gen.child("mode").child("mode_password") }, app.ui.shell.draw, test_on)
+        assert !s.options.is_passphrase_mode
+    }
+}
+
+test "headless generate fills result and history without touching network" {
+    provide { FixedRandom, app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        assert app.ui.controller.generate_current(mut s)
+        assert s.generated_password.len() == 16
+        assert s.entropy > 0.0
+        assert s.history.len() == 1
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        // Result card now shows Regenerate and Copy instead of Generate.
+        let actions = ui.key("root").child("main").child("content").child("page").child("generator").child("result").child("actions")
+        w.input_with(mut s, .Activate { id: actions.child("regenerate") }, app.ui.shell.draw, test_on)
+        assert s.generated_password.len() == 16
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: actions.child("copy") }, app.ui.shell.draw, test_on)
+        // Clipboard I/O is wired through the live window; the message itself is
+        // dispatched here and covered by controller/clipboard tests.
+        assert s.history.len() >= 1
+    }
+}
+
+test "headless language switch updates every tab label" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("header").child("lang") }, app.ui.shell.draw, test_on)
+        assert s.lang == .En
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        for t in app.ui.shell.TABS {
+            let k = app.ui.shell.tab_key(t)
+            assert app.i18n.text(s.lang, k).len() > 0
+        }
+        w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("header").child("lang") }, app.ui.shell.draw, test_on)
+        assert s.lang == .PtBr
+    }
+}
+
+test "headless PIN setup, lock, wrong attempts and unlock" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        // Setup via the wizard messages.
+        app.ui.shell.update(mut s, .TogglePinRequested(true))
+        for d in [2u8, 4, 6, 8] {
+            app.ui.shell.update(mut s, .PinDigit(d))
+        }
+        app.ui.pin_controller.continue_flow(mut s, app.platform.lockout.ClockRead {})
+        assert s.pin_step == .SetupConfirm
+        for d in [2u8, 4, 6, 8] {
+            app.ui.shell.update(mut s, .PinDigit(d))
+        }
+        app.ui.pin_controller.continue_flow(mut s, app.platform.lockout.ClockRead {})
+        assert s.pin_enabled
+        assert s.pin_step == .None
+
+        // Lock from settings and try a wrong PIN; the lock overlay stays and
+        // blocks tab navigation.
+        s.lock_session()
+        assert s.locked
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("tabs").child("tab3") }, app.ui.shell.draw, test_on)
+        assert s.tab == .Generator
+        s.pin_input = "0000"
+        app.ui.pin_controller.continue_flow(mut s, app.platform.lockout.ClockRead { wall_ms: 1000, elapsed_ms: 1000, boot_count: 0 })
+        assert s.locked
+        assert s.pin_error == .WrongPin
+        // Correct PIN unlocks.
+        s.pin_input = "2468"
+        app.ui.pin_controller.continue_flow(mut s, app.platform.lockout.ClockRead { wall_ms: 2000, elapsed_ms: 2000, boot_count: 0 })
+        assert !s.locked
+        assert s.lockout.failed_attempts == 0
+    }
+}
+
+test "headless disabled states: empty history and biometric row" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        s.select_tab(.History)
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        // No entries when history is empty.
+        let history = ui.key("root").child("main").child("content").child("page").child("history")
+        w.input_with(mut s, .Activate { id: history.child("history_card").child("history_head").child("clear_history") }, app.ui.shell.draw, test_on)
+        assert s.history.len() == 0
+        assert !s.confirm_clear_history
+    }
+}

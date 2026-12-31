@@ -1,0 +1,50 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "abi"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:225aaaf7474bcd8243d80a69d574614750f04d1ecf27556d259b7eae036213ea"
+      path: "pkg/abi"
+    }
+    LockedDep {
+      name: "color"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:d1ed38cae69bceefd571c1647327a6146c5f1c13ccf3ae5ead16b9911e5b60ff"
+      path: "pkg/color"
+    }
+    LockedDep {
+      name: "gpu"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:14f987f5e5e323d6b967e596dc8ad8fe59b2482de8b419df4a7c73a579993510"
+      path: "pkg/gpu"
+    }
+    LockedDep {
+      name: "motion"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:6825bbb1b32cb741625cc087aa7a88f307204054388cb030e4e06e6d17878c4f"
+      path: "pkg/motion"
+    }
+    LockedDep {
+      name: "verify"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721"
+      path: "pkg/verify"
+      test_only: true
+    }
+  ]
+}

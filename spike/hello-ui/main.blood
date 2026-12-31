@@ -1,0 +1,31 @@
+namespace hello_ui
+
+pub enum Msg { Flip, Typed(str) }
+
+pub struct Prefs { checked: bool = false, text: str = "" }
+
+fn draw(s: Prefs, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "Cyzer Gen — Blood spike", ui.StyleId.none())
+        v.button("toggle", if s.checked { "Toggle: ON" } else { "Toggle: OFF" }, Msg.Flip)
+        v.field("text", "Texto", s.text, ui.FieldSpec {}, |move t| Msg.Typed(t))
+        v.text("hint", "Clique para alternar · ção · ação · ÁÉÍÓÚ", ui.StyleId.none())
+    }
+}
+
+fn on(mut s: Prefs, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Flip => s.checked = !s.checked
+        Msg.Typed(t) => s.text = t
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.app.run("Cyzer Gen — Blood spike", 520.0, 260.0, Prefs {}, draw, on) }
+}
+
+test "prefs toggle state" {
+    assert Prefs {}.checked == false
+}

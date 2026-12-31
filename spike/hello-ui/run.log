@@ -1,0 +1,16 @@
+== date: 2026-12-30T02:05:27-04:00
+== host: Linux 7.3.11-300.fc45.x86_64 x86_64 / Fedora Linux 45 (Workstation Edition)
+== blood --version
+blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+
+== blood-ns check
+ok: check
+exit=0
+
+== blood-ns test
+note: test verdict cache disabled for .: native link inputs could not be proved
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+exit=0
+
+== blood-ns run hello_ui.main (Wayland session: WAYLAND_DISPLAY=wayland-0, XDG_SESSION_TYPE=wayland; killed by timeout after 10 s of open window)
+exit=124 (124 = still running when timeout fired: window stayed open)

@@ -1,0 +1,201 @@
+namespace app.ui.pin_controller
+
+fn clock_read(ms: u64) -> app.platform.lockout.ClockRead {
+    app.platform.lockout.ClockRead { wall_ms: ms, elapsed_ms: ms, boot_count: 0 }
+}
+
+pub fn format_test(ms: u64) -> str {
+    app.ui.lock_screen.format_lockout_remaining(ms)
+}
+
+priv fn test_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> needs { app.platform.crypto_ffi.Sodium } {
+    if msg == .PinContinue {
+        continue_flow(mut s, clock_read(1_000_000))
+    } else {
+        app.ui.shell.update(mut s, msg)
+    }
+    move cmds
+}
+
+test "lockout countdown formats minutes and seconds rounding up" {
+    assert format_test(0) == "0:00"
+    assert format_test(1) == "0:01"
+    assert format_test(999) == "0:01"
+    assert format_test(1000) == "0:01"
+    assert format_test(30_000) == "0:30"
+    assert format_test(60_000) == "1:00"
+    assert format_test(90_001) == "1:31"
+    assert format_test(1_800_000) == "30:00"
+}
+
+test "PIN setup wizard validates, confirms and enables the lock" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        app.ui.shell.update(mut s, .TogglePinRequested(true))
+        assert s.pin_step == .SetupCreate
+        assert !s.pin_enabled
+
+        // Too-short PIN is rejected.
+        app.ui.shell.update(mut s, .PinDigit(1))
+        app.ui.shell.update(mut s, .PinDigit(2))
+        app.ui.shell.update(mut s, .PinDigit(3))
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_error == .Short
+        assert s.pin_step == .SetupCreate
+
+        // Enter 4821.
+        app.ui.shell.update(mut s, .PinClear)
+        for d in [4u8, 8, 2, 1] {
+            app.ui.shell.update(mut s, .PinDigit(d))
+        }
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .SetupConfirm
+        assert s.pin_first == "4821"
+        assert s.pin_input == ""
+
+        // Wrong confirmation stays on confirm with mismatch error.
+        for d in [4u8, 8, 2, 2] {
+            app.ui.shell.update(mut s, .PinDigit(d))
+        }
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_error == .Mismatch
+        assert s.pin_step == .SetupConfirm
+        assert s.pin_input == ""
+
+        // Matching confirmation creates the verifier and enables PIN.
+        for d in [4u8, 8, 2, 1] {
+            app.ui.shell.update(mut s, .PinDigit(d))
+        }
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .None
+        assert s.pin_enabled
+        assert s.pin_record.starts_with("v1:")
+        assert s.notice == .PinEnabled
+        assert s.pin_input == ""
+        assert s.pin_first == ""
+    }
+}
+
+test "keypad clicks drive the wizard in the headless scene" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        app.ui.shell.update(mut s, .TogglePinRequested(true))
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        let wizard = ui.key("root").child("wizard")
+        w.input_with(mut s, .Activate { id: wizard.child("keypad").child("keypad_row0").child("digit_1") }, app.ui.shell.draw, test_on)
+        w.input_with(mut s, .Activate { id: wizard.child("keypad").child("keypad_row1").child("digit_4") }, app.ui.shell.draw, test_on)
+        w.input_with(mut s, .Activate { id: wizard.child("keypad").child("keypad_row1").child("digit_5") }, app.ui.shell.draw, test_on)
+        w.input_with(mut s, .Activate { id: wizard.child("keypad").child("keypad_row0").child("digit_1") }, app.ui.shell.draw, test_on)
+        assert s.pin_input == "1451"
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: wizard.child("wizard_actions").child("wizard_continue") }, app.ui.shell.draw, test_on)
+        assert s.pin_step == .SetupConfirm
+        // Abort closes the wizard.
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: wizard.child("wizard_actions").child("wizard_abort") }, app.ui.shell.draw, test_on)
+        assert s.pin_step == .None
+    }
+}
+
+test "lock screen verifies PIN, wipes session and enforces lockout" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        let rec = app.platform.pin_vault.create_pin("2468")?
+        s.pin_record = rec
+        s.generated_password = "old-secret"
+        s.history.push("old-secret".clone())
+        s.pin_enabled = true
+        s.lock_session()
+        assert s.locked
+        assert s.generated_password == ""
+        assert s.history.len() == 0
+
+        // The lock overlay blocks navigation and shows the PIN pad.
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("tabs").child("tab3") }, app.ui.shell.draw, test_on)
+        assert s.tab == .Generator
+        let lock = ui.key("root").child("lock")
+        let seq: [[u64; 3]; 4] = [[0, 0, 2], [1, 0, 4], [1, 2, 6], [2, 1, 8]]
+        for i in 0..4 {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+            let r = seq[i][0]
+            let c = seq[i][1]
+            let d = seq[i][2]
+            w.input_with(mut s, .Activate { id: lock.child("keypad").child("keypad_row${r}").child("digit_${d}") }, app.ui.shell.draw, test_on)
+        }
+        assert s.pin_input == "2468"
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: lock.child("lock_continue") }, app.ui.shell.draw, test_on)
+        assert !s.locked
+        assert s.pin_error == .None
+        assert s.pin_input == ""
+
+        // Re-lock and enter wrong PIN five times; fifth triggers a 30 s lockout.
+        s.lock_session()
+        let t = clock_read(2_000_000)
+        for _i in 0..5 {
+            s.pin_input = "0000"
+            continue_flow(mut s, t)
+            assert s.locked
+            assert s.pin_error == .WrongPin
+        }
+        assert s.lockout.failed_attempts == 5
+        assert s.lockout_remaining_ms == 30_000
+        assert app.ui.lock_screen.feedback_text(s).contains("0:30")
+        // While locked out even the right PIN is refused until time passes.
+        s.pin_input = "2468"
+        continue_flow(mut s, clock_read(2_010_000))
+        assert s.locked
+        assert s.lockout_remaining_ms == 20_000
+        s.pin_input = "2468"
+        continue_flow(mut s, clock_read(2_030_000))
+        assert !s.locked
+        assert s.lockout.failed_attempts == 0
+        assert s.lockout_remaining_ms == 0
+    }
+}
+
+test "change PIN verifies current and disable verifies then clears the record" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let s = app.initial()
+        let rec = app.platform.pin_vault.create_pin("1111")?
+        s.pin_record = rec
+        s.enable_pin()
+
+        // Change: wrong current PIN is rejected.
+        app.ui.shell.update(mut s, .ChangePinRequested)
+        assert s.pin_step == .ChangeVerify
+        s.pin_input = "2222"
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_error == .WrongPin
+        assert s.pin_step == .ChangeVerify
+
+        // Correct current PIN moves to new PIN, then confirm.
+        s.pin_input = "1111"
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .ChangeCreate
+        s.pin_input = "4321"
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .ChangeConfirm
+        s.pin_input = "4321"
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .None
+        assert s.notice == .PinChanged
+        assert app.platform.pin_vault.verify_pin("4321", s.pin_record) is app.platform.pin_vault.PinVerify.Ok
+        assert app.platform.pin_vault.verify_pin("1111", s.pin_record) is app.platform.pin_vault.PinVerify.Wrong
+
+        // Disable requires current PIN before clearing.
+        app.ui.shell.update(mut s, .TogglePinRequested(false))
+        assert s.pin_step == .DisableVerify
+        s.pin_input = "4321"
+        continue_flow(mut s, clock_read(0))
+        assert s.pin_step == .None
+        assert !s.pin_enabled
+        assert s.pin_record == ""
+        assert s.notice == .PinDisabled
+    }
+}

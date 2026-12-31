@@ -1,0 +1,92 @@
+namespace app.ui.history_screen
+
+// History tab: a compact matte ledger of recent secrets with monospace rows,
+// inline clear confirmation and a quiet empty state.
+
+fn txt(s: app.AppState, key: app.i18n.Key) -> str {
+    app.i18n.text(s.lang, key)
+}
+
+fn draw_confirm(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let title_st = v.style(ui.Style { color: .Some(p.text_primary), font: app.ui.theme.font_card_title() })
+    let body_st = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_body() })
+    let confirm_st = v.style(app.ui.theme.primary_button_style(p))
+    let cancel_st = v.style(app.ui.theme.secondary_button_style(p))
+    let card = v.style(app.ui.theme.small_card_style(p))
+    v.col("confirm", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_MD, style: card }) { mut v =>
+        v.text("confirm_title", txt(s, .ClearHistoryTitle), title_st)
+        v.text("confirm_body", txt(s, .ClearHistoryBody), body_st)
+        v.row("confirm_actions", ui.Box { gap: app.ui.theme.SPACE_SM }) { mut v =>
+            v.button_styled("confirm_cancel", txt(s, .BtnCancel), cancel_st, .CancelClearHistory)
+            v.button_styled("confirm_clear", txt(s, .BtnConfirm), confirm_st, .ConfirmClearHistory)
+        }
+    }
+}
+
+fn draw_row(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>, index: u64) {
+    let row_st = v.style(ui.Style {
+        bg: .Some(p.surface_elevated)
+        hover_bg: .Some(p.surface_highlight)
+        color: .Some(p.text_secondary)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: app.ui.theme.RADIUS_SMALL
+        pad: ui.Insets.xy(app.ui.theme.SPACE_MD, 10.0)
+        font: app.ui.theme.font_history()
+    })
+    let label = s.history[index].clone()
+    v.button_box("entry${index}", label, .Fill, .Hug, row_st, .CopyRecent(index))
+}
+
+fn draw_list(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let empty_st = v.style(ui.Style { color: .Some(p.text_muted), font: app.ui.theme.font_body() })
+    if s.history.len() <= 1 {
+        v.text("empty", txt(s, .LblHistoryEmpty), empty_st)
+        return
+    }
+    v.col("history_list", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+        for i in 1..s.history.len() {
+            draw_row(s, p, mut v, i)
+        }
+    }
+}
+
+fn draw_layout(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let caption = v.style(app.ui.theme.caption_style(p))
+    let clear_st = v.style(app.ui.theme.text_button_style(p))
+    let max_w = if wide { 760.0 } else { 0.0 }
+    let pad_width = if wide { 20.0 } else { app.ui.theme.CARD_PAD }
+    let card = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: app.ui.theme.RADIUS_LARGE
+        pad: ui.Insets.all(pad_width)
+    })
+    v.col("history", ui.Box { w: .Fill, max_w, gap: app.ui.theme.SPACE_LG }) { mut v =>
+        v.col("history_card", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_MD, style: card }) { mut v =>
+            v.row("history_head", ui.Box { align: .Center }) { mut v =>
+                v.text("history_caption", txt(s, .LblRecent), caption)
+                v.space()
+                if s.history.len() > 1 && !s.confirm_clear_history {
+                    v.button_styled("clear_history", txt(s, .BtnClearHistory), clear_st, .RequestClearHistory)
+                }
+            }
+            if s.confirm_clear_history {
+                draw_confirm(s, p, mut v)
+            } else {
+                draw_list(s, p, mut v)
+            }
+        }
+    }
+}
+
+/// Main draw function for the narrow History tab.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    draw_layout(s, p, false, mut v)
+}
+
+/// Wide History tab with a comfortable capped measure.
+pub fn draw_wide(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    draw_layout(s, p, true, mut v)
+}

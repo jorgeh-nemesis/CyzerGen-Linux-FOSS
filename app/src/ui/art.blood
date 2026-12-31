@@ -1,0 +1,174 @@
+namespace app.ui.art
+
+// Static backdrop art ported from Android `ui/theme/Glass.kt`
+// (`cyzerAmbientBackground` / `cyzerLockAmbientBackground`). Android paints
+// radial gradients; Blood canvases cap at 128 triangles, so the gradients are
+// 24-segment triangle fans over a unit circle (48 tris per main glow, 98 for
+// the lock backdrop including the two-stop blooms).
+
+// Unit circle: 24 (cos, sin) pairs in 15-degree steps.
+const UNIT_CIRCLE: [f32; 48] = [
+    1.000000, 0.000000, 0.965926, 0.258819, 0.866025, 0.500000, 0.707107, 0.707107,
+    0.500000, 0.866025, 0.258819, 0.965926, 0.000000, 1.000000, -0.258819, 0.965926,
+    -0.500000, 0.866025, -0.707107, 0.707107, -0.866025, 0.500000, -0.965926, 0.258819,
+    -1.000000, 0.000000, -0.965926, -0.258819, -0.866025, -0.500000, -0.707107, -0.707107,
+    -0.500000, -0.866025, -0.258819, -0.965926, -0.000000, -1.000000, 0.258819, -0.965926,
+    0.500000, -0.866025, 0.707107, -0.707107, 0.866025, -0.500000, 0.965926, -0.258819,
+]
+
+fn unit_pt(i: u64) -> ui.canvas.Pt {
+    ui.canvas.Pt { x: UNIT_CIRCLE[i * 2], y: UNIT_CIRCLE[i * 2 + 1] }
+}
+
+priv fn fan(
+    mut c: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    inner: ui.Color,
+    outer: ui.Color,
+) {
+    let center = ui.canvas.Pt { x: cx, y: cy }
+    let last_ix = UNIT_CIRCLE.len() / 2
+    for i in 0..last_ix {
+        let u0 = unit_pt(i)
+        let u1 = unit_pt(if i + 1 == last_ix { 0 } else { i + 1 })
+        let a = ui.canvas.Pt { x: cx + u0.x * r, y: cy + u0.y * r }
+        let b = ui.canvas.Pt { x: cx + u1.x * r, y: cy + u1.y * r }
+        c.tri(center, a, b, inner, outer, outer, 0u32)
+    }
+}
+
+/// Ring segment between two radii for a two-stop radial bloom.
+priv fn ring(
+    mut c: ui.canvas.Ctx,
+    cx: f32,
+    cy: f32,
+    r0: f32,
+    r1: f32,
+    inner: ui.Color,
+    outer: ui.Color,
+) {
+    let last_ix = UNIT_CIRCLE.len() / 2
+    for i in 0..last_ix {
+        let u0 = unit_pt(i)
+        let u1 = unit_pt(if i + 1 == last_ix { 0 } else { i + 1 })
+        let a0 = ui.canvas.Pt { x: cx + u0.x * r0, y: cy + u0.y * r0 }
+        let a1 = ui.canvas.Pt { x: cx + u1.x * r0, y: cy + u1.y * r0 }
+        let b0 = ui.canvas.Pt { x: cx + u0.x * r1, y: cy + u0.y * r1 }
+        let b1 = ui.canvas.Pt { x: cx + u1.x * r1, y: cy + u1.y * r1 }
+        c.tri(a0, a1, b1, inner, inner, outer, 0u32)
+        c.tri(a0, b1, b0, inner, outer, outer, 0u32)
+    }
+}
+
+priv fn backdrop(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    let a = ui.canvas.Pt { x: 0.0, y: 0.0 }
+    let b = ui.canvas.Pt { x: w, y: 0.0 }
+    let d = ui.canvas.Pt { x: w, y: h }
+    let e = ui.canvas.Pt { x: 0.0, y: h }
+    let ink = p.background
+    c.tri(a, b, d, ink, ink, ink, 0u32)
+    c.tri(a, d, e, ink, ink, ink, 0u32)
+}
+
+/// Re-encodes an Android sRGB-alpha token for Blood's linear-RGB blend pipeline.
+/// Leaves fully opaque tokens alone; translucent tokens come out with the linear
+/// alpha that lands on the same encoded pixel as Android's sRGB blend.
+priv fn srgb_alpha_on(bg: ui.Color, fg: ui.Color) -> ui.Color {
+    if !(fg.a > 0.0) || !(fg.a < 1.0) { return fg }
+    let target = ui.Color.over_srgb(bg, fg, fg.a)
+    let denom = fg.g - bg.g
+    let a = if std.f32.abs(denom) > 0.0001 {
+        (target.g - bg.g) / denom
+    } else {
+        fg.a
+    }
+    fg.with_alpha(ui.clamp01(a))
+}
+
+/// Shared ambient layers, matching Android `cyzerAmbientBackground` +
+/// `cyzerLockAmbientBackground` (lock/wizard paint the denser blooms behind
+/// the frosted sheet). Each layer gets its own canvas node so no layer exceeds
+/// the 128-triangle canvas cap.
+priv fn paint_base(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    backdrop(mut c, w, h, p)
+    let top = srgb_alpha_on(p.background, p.ambient_glow)
+    let bottom = srgb_alpha_on(p.background, p.ambient_glow_soft)
+    fan(mut c, w * 0.12, h * 0.02, w * 1.05, top, top.with_alpha(0.0))
+    fan(mut c, w * 0.92, h * 0.98, w * 0.8, bottom, bottom.with_alpha(0.0))
+}
+
+priv fn paint_left_bloom(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    let lr = w * 0.62
+    let inner = srgb_alpha_on(p.background, p.lock_bloom_primary)
+    let soft = srgb_alpha_on(p.background, p.lock_bloom_primary_soft)
+    fan(mut c, w * 0.16, h * 0.32, lr * 0.45, inner, soft)
+    ring(mut c, w * 0.16, h * 0.32, lr * 0.45, lr, soft, soft.with_alpha(0.0))
+}
+
+priv fn paint_right_bloom(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    let rr = w * 0.58
+    let inner = srgb_alpha_on(p.background, p.lock_bloom_secondary)
+    let soft = srgb_alpha_on(p.background, p.lock_bloom_secondary_soft)
+    fan(mut c, w * 0.88, h * 0.70, rr * 0.45, inner, soft)
+    ring(mut c, w * 0.88, h * 0.70, rr * 0.45, rr, soft, soft.with_alpha(0.0))
+}
+
+/// Quiet top-left depth wash behind the workspace.
+priv fn paint_ambient_top(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    backdrop(mut c, w, h, p)
+    let top = srgb_alpha_on(p.background, p.ambient_glow_soft)
+    fan(mut c, w * 0.08, h * 0.02, w * 0.88, top, top.with_alpha(0.0))
+}
+
+/// Soft Signal bloom placed where the result hero sits, giving the frost
+/// something to refract without turning the canvas green.
+priv fn paint_ambient_hero(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    let glow = srgb_alpha_on(p.background, p.ambient_glow)
+    fan(mut c, w * 0.80, h * 0.40, w * 0.54, glow, glow.with_alpha(0.0))
+}
+
+/// Deep bottom-right falloff for a subtle layered-vault feel.
+priv fn paint_ambient_depth(mut c: ui.canvas.Ctx, w: f32, h: f32, p: app.ui.theme.Palette) {
+    let soft = srgb_alpha_on(p.background, p.ambient_glow_soft)
+    fan(mut c, w * 0.94, h * 0.98, w * 0.72, soft, soft.with_alpha(0.0))
+}
+
+/// Main shell backdrop: depth-tinted near-black canvas with restrained ambient
+/// washes. Signal green stays scarce; the denser blooms belong to lock/PIN.
+pub fn draw_ambient(mut v: ui.View<app.ui.messages.Msg>, key: str, p: app.ui.theme.Palette, w: f32, h: f32) {
+    let size = ui.Size { w, h }
+    v.canvas_static(key, size, |mut c| paint_ambient_top(mut c, w, h, p))
+    v.canvas_static("${key}_hero_glow", size, |mut c| paint_ambient_hero(mut c, w, h, p))
+    v.canvas_static("${key}_depth", size, |mut c| paint_ambient_depth(mut c, w, h, p))
+}
+
+/// Lock screen backdrop: the same four layers, split across three canvases.
+pub fn draw_lock_ambient(mut v: ui.View<app.ui.messages.Msg>, key: str, p: app.ui.theme.Palette, w: f32, h: f32) {
+    let size = ui.Size { w, h }
+    v.canvas_static(key, size, |mut c| paint_base(mut c, w, h, p))
+    v.canvas_static("${key}_bloom_l", size, |mut c| paint_left_bloom(mut c, w, h, p))
+    v.canvas_static("${key}_bloom_r", size, |mut c| paint_right_bloom(mut c, w, h, p))
+}
+
+/// Unlock card layer behind the lock/wizard contents: a centered frosted sheet
+/// with a lit glass rim, drawn as a decorative root sibling so the overlay key
+/// paths (`root > lock > ...`) stay flat.
+pub fn draw_lock_card_layer(mut v: ui.View<app.ui.messages.Msg>, p: app.ui.theme.Palette) {
+    let card_w = std.num.min<f32>(400.0, std.num.max<f32>(v.width() - 32.0, 0.0))
+    let card_h = std.num.min<f32>(640.0, std.num.max<f32>(v.height() - 32.0, 0.0))
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.glass_sheet_fill_blurred)
+        border: .Some(p.glass_highlight)
+        border_w: 1.0
+        glass: .Surface
+        glass_rim: .Some(app.ui.theme.glass_rim_sheet())
+        radius: app.ui.theme.RADIUS_LARGE
+        pad: ui.Insets.all(app.ui.theme.SPACE_XL)
+    })
+    v.col("lock_card_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.decorative()
+        v.col("lock_card", ui.Box { w: .Fixed { pt: card_w }, h: .Fixed { pt: card_h }, style: card_st }, |mut _v| {})
+    })
+}

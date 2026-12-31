@@ -1,0 +1,58 @@
+namespace app.ui.nist_screen
+
+// NIST guidelines tab: editorial matte cards with a quiet Signal index, Paper
+// title and readable body copy. Copy comes from i18n in both locales; no
+// affiliation with NIST is claimed.
+
+fn card(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>, key: str, index: str, title_key: app.i18n.Key, body_key: app.i18n.Key) {
+    let index_st = v.style(ui.Style {
+        color: .Some(p.accent)
+        font: ui.Font.sized(12.0, app.ui.theme.FACE_MONO_SEMIBOLD)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text_primary)
+        font: ui.Font.sized(if wide { 19.0 } else { 17.0 }, app.ui.theme.FACE_INTER_SEMIBOLD)
+    })
+    let body_font = if wide {
+        ui.Font { line_height: 24.0, ..ui.Font.sized(15.0, app.ui.theme.FACE_INTER_REGULAR) }
+    } else {
+        ui.Font { line_height: 21.0, ..ui.Font.sized(14.0, app.ui.theme.FACE_INTER_REGULAR) }
+    }
+    let body_st = v.style(ui.Style { color: .Some(p.text_secondary), font: body_font })
+    let st = if wide {
+        v.style(ui.Style {
+            bg: .Some(p.surface)
+            border: .Some(p.outline)
+            border_w: 1.0
+            radius: app.ui.theme.RADIUS_LARGE
+            pad: ui.Insets.all(22.0)
+        })
+    } else {
+        v.style(app.ui.theme.card_style(p))
+    }
+    v.col(key, ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: st }) { mut v =>
+        v.row("${key}_head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text("${key}_index", index, index_st)
+            v.text("${key}_title", app.i18n.text(s.lang, title_key), title_st)
+        }
+        v.text("${key}_body", app.i18n.text(s.lang, body_key), body_st)
+    }
+}
+
+/// Main draw function for the narrow NIST guidelines tab.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    v.col("nist", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_LG }) { mut v =>
+        card(s, p, false, mut v, "nist_1", "01", .NistTitle1, .NistBody1)
+        card(s, p, false, mut v, "nist_2", "02", .NistTitle2, .NistBody2)
+        card(s, p, false, mut v, "nist_3", "03", .NistTitle3, .NistBody3)
+    }
+}
+
+/// Wide NIST tab: a comfortable editorial reading measure.
+pub fn draw_wide(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    v.col("nist", ui.Box { w: .Fill, max_w: 840.0, gap: 18.0 }) { mut v =>
+        card(s, p, true, mut v, "nist_1", "01", .NistTitle1, .NistBody1)
+        card(s, p, true, mut v, "nist_2", "02", .NistTitle2, .NistBody2)
+        card(s, p, true, mut v, "nist_3", "03", .NistTitle3, .NistBody3)
+    }
+}

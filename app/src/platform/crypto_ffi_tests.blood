@@ -1,0 +1,188 @@
+namespace app.platform.crypto_ffi
+
+fn range_bytes(start: u8, n: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        out.push(start + i.to_u8())
+        i += 1
+    }
+    out
+}
+
+fn filled_byte(b: u8, n: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        out.push(b)
+        i += 1
+    }
+    out
+}
+
+fn hex(v: Vec<u8>) -> str {
+    std.enc.hex_str(v.view_of())
+}
+
+test "random_bytes returns requested length and varies" {
+    provide { Sodium } {
+        let a = random_bytes(32)?
+        let b = random_bytes(32)?
+        assert a.len() == 32
+        assert b.len() == 32
+        assert a.view_of() != b.view_of()
+        let zeros = Vec.zeroed_u8(32)
+        assert a.view_of() != zeros.view_of()
+        assert random_bytes(0)?.len() == 0
+        assert random_bytes(1)?.len() == 1
+        assert random_bytes(1024)?.len() == 1024
+    }
+}
+
+test "argon2id known-answer vector (libsodium Argon2id13)" {
+    provide { Sodium } {
+        let salt = range_bytes(0, 16)
+        let pw = std.bytes.of_str("password")
+        let out = argon2id(pw.view_of(), salt.view_of(), 32, 2, 16 * 1024 * 1024)?
+        assert hex(out) == "b65ae2877aac06ead7d6293b27c3a4e4ad98fbf34186e951631626802b0b399e"
+    }
+}
+
+test "argon2id second vector with another salt and cost" {
+    provide { Sodium } {
+        let salt = filled_byte(0xA5, 16)
+        let pw = std.bytes.of_str("senha-forte")
+        let out = argon2id(pw.view_of(), salt.view_of(), 32, 3, 32 * 1024 * 1024)?
+        assert hex(out) == "b49455b15c6fb36c7b3c48d528d039ed73e0e29afc35d48481587094b74029c3"
+    }
+}
+
+test "argon2id rejects malformed salt or length" {
+    provide { Sodium } {
+        let salt = range_bytes(0, 15)
+        let pw = std.bytes.of_str("1234")
+        let got = try { let _v = argon2id(pw.view_of(), salt.view_of(), 32, 2, 1024 * 1024)?; false } catch { CryptoError.Param => true, _ => false }
+        assert got
+    }
+}
+
+test "xchacha20poly1305 seal known-answer vector" {
+    provide { Sodium } {
+        let key = range_bytes(0, 32)
+        let nonce = range_bytes(0, 24)
+        let pt = std.bytes.of_str("hello cyzer")
+        let aad = std.bytes.of_str("ad-v1")
+        let ct = aead_seal(key.view_of(), nonce.view_of(), aad.view_of(), pt.view_of())?
+        assert ct.len() == 27
+        assert hex(ct) == "f6a76313fff2eed74921549933e964c89326d92e4e54f36d60f339"
+    }
+}
+
+test "xchacha20poly1305 round-trip with and without aad" {
+    provide { Sodium } {
+        let key = range_bytes(10, 32)
+        let nonce = range_bytes(40, 24)
+        let pt = std.bytes.of_str("historico de senhas local")
+        let aad = std.bytes.of_str("cyzer-gen-store-v1")
+        let ct = aead_seal(key.view_of(), nonce.view_of(), aad.view_of(), pt.view_of())?
+        let opened = aead_open(key.view_of(), nonce.view_of(), aad.view_of(), ct.view_of())?
+        assert opened.view_of() == pt.view_of()
+        let empty = std.bytes.of_str("")
+        let ct0 = aead_seal(key.view_of(), nonce.view_of(), empty.view_of(), empty.view_of())?
+        assert ct0.len() == TAG_BYTES
+        let opened0 = aead_open(key.view_of(), nonce.view_of(), empty.view_of(), ct0.view_of())?
+        assert opened0.len() == 0
+    }
+}
+
+test "tampered ciphertext, tag, aad, nonce or key fails cleanly" {
+    provide { Sodium } {
+        let key = range_bytes(10, 32)
+        let nonce = range_bytes(40, 24)
+        let pt = std.bytes.of_str("segredo")
+        let aad = std.bytes.of_str("v1")
+        let ct = aead_seal(key.view_of(), nonce.view_of(), aad.view_of(), pt.view_of())?
+
+        let bad = ct.clone()
+        bad.items[0] = bad.items[0] ^ 0x01
+        let ok_r1 = try { let _v = aead_open(key.view_of(), nonce.view_of(), aad.view_of(), bad.view_of())?; false } catch { CryptoError.Auth => true, _ => false }
+        assert ok_r1
+
+        let bad_tag = ct.clone()
+        bad_tag.items[ct.len() - 1] = bad_tag.items[ct.len() - 1] ^ 0x80
+        let ok_r2 = try { let _v = aead_open(key.view_of(), nonce.view_of(), aad.view_of(), bad_tag.view_of())?; false } catch { CryptoError.Auth => true, _ => false }
+        assert ok_r2
+
+        let bad_aad = std.bytes.of_str("v2")
+        let ok_r3 = try { let _v = aead_open(key.view_of(), nonce.view_of(), bad_aad.view_of(), ct.view_of())?; false } catch { CryptoError.Auth => true, _ => false }
+        assert ok_r3
+
+        let bad_nonce = nonce.clone()
+        bad_nonce.items[0] = bad_nonce.items[0] ^ 0x01
+        let ok_r4 = try { let _v = aead_open(key.view_of(), bad_nonce.view_of(), aad.view_of(), ct.view_of())?; false } catch { CryptoError.Auth => true, _ => false }
+        assert ok_r4
+
+        let bad_key = key.clone()
+        bad_key.items[0] = bad_key.items[0] ^ 0x01
+        let ok_r5 = try { let _v = aead_open(bad_key.view_of(), nonce.view_of(), aad.view_of(), ct.view_of())?; false } catch { CryptoError.Auth => true, _ => false }
+        assert ok_r5
+    }
+}
+
+test "aead rejects truncated ciphertext and wrong key/nonce lengths" {
+    provide { Sodium } {
+        let key = range_bytes(0, 32)
+        let nonce = range_bytes(0, 24)
+        let aad = std.bytes.of_str("")
+        let pt = std.bytes.of_str("abc")
+        let ct = aead_seal(key.view_of(), nonce.view_of(), aad.view_of(), pt.view_of())?
+        let truncated = ct.slice(0, 10)
+        let ok_trunc = try { let _v = aead_open(key.view_of(), nonce.view_of(), aad.view_of(), truncated.view_of())?; false } catch { CryptoError.Param => true, _ => false }
+        assert ok_trunc
+        let short_key = range_bytes(0, 16)
+        let ok_sk = try { let _v = aead_seal(short_key.view_of(), nonce.view_of(), aad.view_of(), pt.view_of())?; false } catch { CryptoError.Param => true, _ => false }
+        assert ok_sk
+        let short_nonce = range_bytes(0, 12)
+        let ok_sn = try { let _v = aead_seal(key.view_of(), short_nonce.view_of(), aad.view_of(), pt.view_of())?; false } catch { CryptoError.Param => true, _ => false }
+        assert ok_sn
+    }
+}
+
+test "constant_time_eq and wipe" {
+    assert constant_time_eq([1u8, 2u8, 3u8], [1u8, 2u8, 3u8])
+    assert !constant_time_eq([1u8, 2u8, 3u8], [1u8, 2u8, 4u8])
+    assert !constant_time_eq([1u8, 2u8], [1u8, 2u8, 3u8])
+    let v = Vec.zeroed_u8(0)
+    let _ = v
+    let buf = range_bytes(1, 8)
+    wipe(mut buf)
+    for b in buf {
+        assert b == 0u8
+    }
+}
+
+test "pin_tag is deterministic and differs by salt or pin" {
+    provide { Sodium } {
+        let salt = range_bytes(0, 16)
+        let salt2 = range_bytes(1, 16)
+        let a = pin_tag("1234", salt.view_of())?
+        let b = pin_tag("1234", salt.view_of())?
+        let c = pin_tag("1235", salt.view_of())?
+        let d = pin_tag("1234", salt2.view_of())?
+        assert a.len() == 32
+        assert constant_time_eq(a.view_of(), b.view_of())
+        assert !constant_time_eq(a.view_of(), c.view_of())
+        assert !constant_time_eq(a.view_of(), d.view_of())
+    }
+}
+
+test "sha256 known vector" {
+    provide { Sodium } {
+        let empty = std.bytes.of_str("")
+        let h0 = sha256(empty.view_of())?
+        assert hex(h0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let abc = std.bytes.of_str("abc")
+        let h1 = sha256(abc.view_of())?
+        assert hex(h1) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+}

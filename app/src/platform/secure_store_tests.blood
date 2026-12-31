@@ -1,0 +1,167 @@
+namespace app.platform.secure_store
+
+fn test_key() -> Vec<u8> {
+    let k = Vec.with_capacity<u8>(32)
+    for i in 0..32u8 {
+        k.push(i)
+    }
+    k
+}
+
+fn test_nonce() -> Vec<u8> {
+    let n = Vec.with_capacity<u8>(24)
+    for i in 0..24u8 {
+        n.push(200u8 + i)
+    }
+    n
+}
+
+fn sample_doc() -> StoreDoc {
+    let d = default_doc()
+    d.language = "en"
+    d.options.is_passphrase_mode = true
+    d.options.word_count = 6
+    d.pin = .Some("v1:2:67108864:32:00112233445566778899aabbccddeeff:00112233445566778899aabbccddeeff")
+    d.lockout_failed_attempts = 3
+    d.lockout_wall_deadline_ms = 123456
+    d.lockout_elapsed_deadline_ms = 456
+    d.lockout_boot_count = 9
+    history_to_doc(mut d, ["newest", "older", "oldest"])
+    d
+}
+
+test "encrypt/decrypt round-trip preserves document" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let nonce = test_nonce()
+        let doc = sample_doc()
+        let blob = encode_doc(doc, key.view_of(), nonce.view_of())?
+        assert blob.len() > 8 + 24 + 16
+        let restored = match decode_blob(blob, key.view_of()) {
+            DecodeResult.Ok(d) => d,
+            _ => {
+                assert false
+                default_doc()
+            }
+        }
+        assert restored.language == "en"
+        assert restored.options.is_passphrase_mode
+        assert restored.options.word_count == 6
+        assert restored.pin == .Some("v1:2:67108864:32:00112233445566778899aabbccddeeff:00112233445566778899aabbccddeeff")
+        assert restored.lockout_failed_attempts == 3
+        assert restored.lockout_boot_count == 9
+        assert restored.history.len() == 3
+        assert restored.history[0] == "newest"
+        // Options conversion round-trips.
+        let opts = stored_to_options(restored.options)
+        assert opts.is_passphrase_mode
+        assert opts.word_count == 6
+        let back = options_to_stored(opts)
+        assert back.use_url_safe_symbols == false
+        // Lockout conversion round-trips.
+        let lk = lockout_from_doc(restored)
+        assert lk.failed_attempts == 3
+        assert lk.wall_deadline_ms == 123456
+    }
+}
+
+test "random nonce produces different blobs and both decrypt" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let doc = default_doc()
+        let a = encode_doc_random(doc, key.view_of())?
+        let b = encode_doc_random(doc, key.view_of())?
+        assert a.view_of() != b.view_of()
+        assert decode_blob(a, key.view_of()) is DecodeResult.Ok(_)
+        assert decode_blob(b, key.view_of()) is DecodeResult.Ok(_)
+    }
+}
+
+test "wrong key and tampered bytes fail closed" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let nonce = test_nonce()
+        let blob = encode_doc(sample_doc(), key.view_of(), nonce.view_of())?
+        let wrong = key.clone()
+        wrong.items[0] = wrong.items[0] ^ 1
+        assert decode_blob(blob.clone(), wrong.view_of()) is DecodeResult.AuthFailed
+
+        let tampered = blob.clone()
+        tampered.items[40] = tampered.items[40] ^ 0x40
+        assert decode_blob(tampered, key.view_of()) is DecodeResult.AuthFailed
+
+        let bad_magic = blob.clone()
+        bad_magic.items[0] = 0u8
+        assert decode_blob(bad_magic, key.view_of()) is DecodeResult.Corrupt
+
+        let short = blob.slice(0, 20)
+        assert decode_blob(short, key.view_of()) is DecodeResult.Corrupt
+
+        // Nonce tampering also fails auth.
+        let bad_nonce = blob.clone()
+        bad_nonce.items[8] = bad_nonce.items[8] ^ 1
+        assert decode_blob(bad_nonce, key.view_of()) is DecodeResult.AuthFailed
+    }
+}
+
+test "unknown plaintext version is rejected" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let nonce = test_nonce()
+        let doc = default_doc()
+        doc.version = 2
+        let blob = encode_doc(doc, key.view_of(), nonce.view_of())?
+        assert decode_blob(blob, key.view_of()) is DecodeResult.UnsupportedVersion
+    }
+}
+
+test "JSON with missing fields is corrupt" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let nonce = test_nonce()
+        let blob = encrypt_json_with_nonce("{\"version\":1}", key.view_of(), nonce.view_of())?
+        assert decode_blob(blob, key.view_of()) is DecodeResult.Corrupt
+        let blob2 = encrypt_json_with_nonce("not json", key.view_of(), nonce.view_of())?
+        assert decode_blob(blob2, key.view_of()) is DecodeResult.Corrupt
+    }
+}
+
+test "store file save, load, tamper, missing and quarantine" {
+    provide { std.sys.Host, app.platform.crypto_ffi.Sodium } {
+        let key = test_key()
+        let path = "/tmp/opencode/cyzer-gen-store-test.bin"
+        // Start clean: quarantine leftovers if any, then save fresh.
+        let _ = quarantine(path)
+        let _ = quarantine(path)
+        assert load_file(path, key.view_of()) is LoadResult.Missing
+
+        assert save_file(path, sample_doc(), key.view_of())
+        let loaded = match load_file(path, key.view_of()) {
+            LoadResult.Ok(d) => d,
+            _ => {
+                assert false
+                default_doc()
+            }
+        }
+        assert loaded.history.len() == 3
+        assert loaded.pin is .Some(_)
+
+        // Wrong key fails authentication.
+        let other = test_key()
+        other.items[1] = 9
+        assert load_file(path, other.view_of()) is LoadResult.AuthFailed
+
+        // Tamper the file on disk -> auth failure.
+        let raw = std.sys.Fs.read_regular_bounded(path, MAX_STORE_BYTES)?
+        let bad = Vec.with_capacity<u8>(raw.len())
+        for b in raw.view_of() {
+            bad.push(b)
+        }
+        bad.items[30] = bad.items[30] ^ 0xFF
+        std.sys.Fs.write_atomic(path, bad.view_of())?
+
+        assert load_file(path, key.view_of()) is LoadResult.AuthFailed
+        assert quarantine(path)
+        assert load_file(path, key.view_of()) is LoadResult.Missing
+    }
+}

@@ -1,0 +1,56 @@
+namespace app.platform.history
+
+test "history newest first capped at five" {
+    let h = SessionHistory {}
+    assert is_empty(h)
+    for i in 1..=7 {
+        record(mut h, "pw${i}")
+    }
+    assert len(h) == 5
+    assert at(h, 0) == .Some("pw7")
+    assert at(h, 1) == .Some("pw6")
+    assert at(h, 4) == .Some("pw3")
+    assert at(h, 5) == .None
+}
+
+test "empty password is ignored" {
+    let h = SessionHistory {}
+    record(mut h, "")
+    assert len(h) == 0
+    record(mut h, "abc")
+    record(mut h, "")
+    assert len(h) == 1
+    assert at(h, 0) == .Some("abc")
+}
+
+test "duplicates are allowed like Android" {
+    let h = SessionHistory {}
+    record(mut h, "same")
+    record(mut h, "same")
+    assert len(h) == 2
+    assert at(h, 0) == .Some("same")
+    assert at(h, 1) == .Some("same")
+}
+
+test "clear keeps current password when present" {
+    let h = SessionHistory {}
+    record(mut h, "a")
+    record(mut h, "b")
+    record(mut h, "c")
+    clear_keeping_current(mut h, "c")
+    assert len(h) == 1
+    assert at(h, 0) == .Some("c")
+    clear_keeping_current(mut h, "")
+    assert len(h) == 0
+}
+
+test "clear all wipes session" {
+    let h = SessionHistory {}
+    record(mut h, "a")
+    record(mut h, "b")
+    clear_all(mut h)
+    assert len(h) == 0
+    record(mut h, "c")
+    assert len(h) == 1
+    assert at(h, 0) == .Some("c")
+}

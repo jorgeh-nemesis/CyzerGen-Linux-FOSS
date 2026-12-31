@@ -1,0 +1,99 @@
+namespace app.ui.settings_screen
+
+// Settings and security tab: quiet matte cards for PIN lock, clipboard
+// auto-clear and language, with the Signal switch only on active controls.
+
+fn txt(s: app.AppState, key: app.i18n.Key) -> str {
+    app.i18n.text(s.lang, key)
+}
+
+fn draw_security(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let card = v.style(app.ui.theme.card_style(p))
+    let sub_st = v.style(ui.Style { color: .Some(p.text_muted), font: app.ui.theme.font_body_small() })
+    let body_st = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_body() })
+    let action_st = v.style(app.ui.theme.text_button_style(p))
+    v.col("security", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_MD, style: card }) { mut v =>
+        app.ui.controls.switch(mut v, "pin_lock", txt(s, .LblSecurityPolicies), s.pin_enabled, .TogglePinRequested(!s.pin_enabled), p)
+        v.text("security_subtext", txt(s, .LblSecuritySubtext), body_st)
+        if s.pin_enabled {
+            v.row("pin_actions", ui.Box { gap: app.ui.theme.SPACE_SM }) { mut v =>
+                v.button_styled("change_pin", txt(s, .BtnChangePin), action_st, .ChangePinRequested)
+                v.button_styled("lock_now", txt(s, .BtnLockNow), action_st, .LockNow)
+            }
+            let divider = v.style(ui.Style { bg: .Some(p.outline) })
+            v.col("security_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider }, |mut _v| {})
+            v.row("biometric", ui.Box { align: .Center, gap: app.ui.theme.SPACE_SM }) { mut v =>
+                let bio_title = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_body() })
+                v.text("biometric_label", txt(s, .LblBiometricUnlock), bio_title)
+                v.space()
+                let badge_st = v.style(ui.Style {
+                    bg: .Some(p.warning_soft)
+                    color: .Some(p.warning)
+                    border: .Some(p.warning.with_alpha(0.35))
+                    border_w: 1.0
+                    corners: .Capsule
+                    pad: ui.Insets.xy(app.ui.theme.SPACE_SM, 3.0)
+                    font: app.ui.theme.font_label_small()
+                })
+                v.text("biometric_unavailable", txt(s, .LblBiometricUnavailable), badge_st)
+            }
+            v.text("biometric_subtext", txt(s, .LblBiometricSubtext), sub_st)
+        }
+    }
+}
+
+fn draw_auto_clear(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let card = v.style(app.ui.theme.card_style(p))
+    let caption = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_chip() })
+    let counter = v.style(ui.Style { color: .Some(p.accent), font: app.ui.theme.font_counter() })
+    let value_text: str = ""
+    value_text.push(std.text.show(s.auto_clear_seconds))
+    value_text.push(" s")
+    let spec = ui.kit.SliderSpec {
+        min: app.MIN_AUTO_CLEAR_SECONDS.to_f32()
+        max: app.MAX_AUTO_CLEAR_SECONDS.to_f32()
+        step: 5.0
+        width: app.ui.controls.settings_slider_width(mut v, wide)
+    }
+    v.col("auto_clear", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.row("auto_clear_head", ui.Box { align: .Center }) { mut v =>
+            v.text("auto_clear_label", txt(s, .LblAutoClear), caption)
+            v.space()
+            v.text("auto_clear_value", value_text, counter)
+        }
+        app.ui.controls.slider(mut v, "auto_clear_slider", txt(s, .LblAutoClear), s.auto_clear_seconds.to_f32(), spec, p, |val| .SetAutoClearSeconds(std.f32.round(val).to_u64()))
+    }
+}
+
+fn draw_language(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let card = v.style(app.ui.theme.card_style(p))
+    let caption = v.style(app.ui.theme.caption_style(p))
+    v.col("language", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.text("language_caption", txt(s, .LblLangToggle), caption)
+        v.row("language_row", ui.Box { gap: app.ui.theme.SPACE_SM }) { mut v =>
+            let pt_st = v.style(app.ui.theme.chip_style(p, s.lang == .PtBr))
+            let en_st = v.style(app.ui.theme.chip_style(p, s.lang == .En))
+            v.button_styled("lang_pt", "PT-BR", pt_st, .SetLanguage(.PtBr))
+            v.button_styled("lang_en", "EN", en_st, .SetLanguage(.En))
+        }
+    }
+}
+
+fn draw_layout(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let max_w = if wide { 860.0 } else { 0.0 }
+    v.col("settings", ui.Box { w: .Fill, max_w, gap: app.ui.theme.SPACE_LG }) { mut v =>
+        draw_security(s, p, mut v)
+        draw_auto_clear(s, p, wide, mut v)
+        draw_language(s, p, mut v)
+    }
+}
+
+/// Main draw function for the narrow Settings tab.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    draw_layout(s, p, false, mut v)
+}
+
+/// Wide Settings tab with a capped measure and corrected slider geometry.
+pub fn draw_wide(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    draw_layout(s, p, true, mut v)
+}

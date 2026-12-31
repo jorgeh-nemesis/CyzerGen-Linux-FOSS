@@ -1,0 +1,41 @@
+namespace app.domain.character_pools
+
+test "pool sizes match Android" {
+    assert pool_size(true, false, false, false, false) == 26
+    assert pool_size(true, false, true, false, false) == 36
+    assert pool_size(true, false, false, false, true) == 23
+    assert pool_size(true, true, true, true, false) == 88
+    assert pool_size(true, true, true, true, true) == 81
+    assert pool_size(false, false, false, false, false) == 0
+}
+
+test "symbols pool is substituted" {
+    assert pool_size(false, false, false, true, false, URL_SAFE_SYMBOLS) == 4
+    assert pool_size(true, true, true, true, false, URL_SAFE_SYMBOLS) == 66
+}
+
+test "pool string concatenates in class order" {
+    let p = pool_string(true, false, true, false, false)
+    assert p == "abcdefghijklmnopqrstuvwxyz0123456789"
+}
+
+test "exclude similar filters all seven characters" {
+    let raw = "il1Lo0Oab"
+    assert clean_class_pool(raw, true) == "ab"
+    assert clean_class_pool(raw, false) == raw
+    let all = pool_string(true, true, true, true, true)
+    let i: u64 = 0
+    while i < all.len() {
+        assert !is_similar_byte(all.byte(i))
+        i += 1
+    }
+}
+
+test "similar constant has seven chars" {
+    assert SIMILAR.len() == 7
+    assert LOWER.len() == 26
+    assert UPPER.len() == 26
+    assert DIGITS.len() == 10
+    assert SYMBOLS.len() == 26
+    assert URL_SAFE_SYMBOLS.len() == 4
+}

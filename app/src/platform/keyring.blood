@@ -1,0 +1,110 @@
+namespace app.platform.keyring
+
+// Key storage abstraction: production uses the freedesktop Secret Service
+// through libsecret (see `libsecret_shim.c` and ADR 0001); tests inject a fake.
+//
+// The key is 32 random bytes, stored hex-encoded under schema `org.cyzer.gen`,
+// attribute `key = store-key-v1`. There is no on-disk fallback key: when the
+// keyring is unavailable the app runs in volatile mode (no persisted secrets).
+
+pub enum KeyLookup {
+    Found(Vec<u8>),
+    Missing,
+    Unavailable,
+}
+
+pub enum KeyStoreResult {
+    Ok,
+    Unavailable,
+}
+
+pub enum KeyResult {
+    Key(Vec<u8>),
+    Unavailable,
+}
+
+pub service Keyring {
+    fn lookup() -> KeyLookup;
+    fn store(key: [u8]) -> KeyStoreResult;
+    fn delete() -> bool;
+}
+
+// Raw libsecret shim bindings (private to this module; callers use Keyring).
+pub shareable extern service Libsecret {
+    fn store(hex: [u8]) -> i32 = "cyzer_secret_store"
+    fn lookup(mut out: [u8]) -> i32 = "cyzer_secret_lookup"
+    fn delete() -> i32 = "cyzer_secret_delete"
+}
+
+// Production keyring layer: Secret Service via libsecret.
+pub layer Keyring.Live: Keyring needs { Libsecret, app.platform.crypto_ffi.Sodium } {
+    fn lookup() -> KeyLookup {
+        let buf = Vec.zeroed_u8(69)
+        let rc = Libsecret.lookup(mut buf.slice_mut(0, 69))
+        if rc == 1 {
+            return KeyLookup.Missing
+        }
+        if rc != 0 {
+            return KeyLookup.Unavailable
+        }
+        // buf[0..64] is lowercase hex; decode into the 32-byte key.
+        let hex = std.text.from_utf8(buf.slice(0, 64)) ?? ""
+        if hex.len() != 64 {
+            return KeyLookup.Unavailable
+        }
+        let key = Vec.with_capacity<u8>(32)
+        let n = try {
+            key.push_hex_decoded(hex)?
+        } catch {
+            std.Malformed => return KeyLookup.Unavailable,
+        }
+        if n != 32 {
+            return KeyLookup.Unavailable
+        }
+        KeyLookup.Found(key)
+    }
+
+    fn store(key: [u8]) -> KeyStoreResult {
+        if key.len() != app.platform.crypto_ffi.KEY_BYTES {
+            return KeyStoreResult.Unavailable
+        }
+        let hex = std.enc.hex_str(key)
+        let bytes = std.bytes.of_str(hex)
+        let rc = Libsecret.store(bytes.view_of())
+        if rc == 0 {
+            KeyStoreResult.Ok
+        } else {
+            KeyStoreResult.Unavailable
+        }
+    }
+
+    fn delete() -> bool {
+        Libsecret.delete() == 0
+    }
+}
+
+// Looks up the key and creates/stores a fresh random one when missing.
+// Returns Unavailable when the keyring cannot be reached or the new key cannot
+// be stored; callers then run in volatile mode and never write secrets to disk.
+pub fn get_or_create() -> KeyResult needs { Keyring, app.platform.crypto_ffi.Sodium } {
+    match Keyring.lookup() {
+        .Found(k) => KeyResult.Key(k),
+        .Unavailable => KeyResult.Unavailable,
+        .Missing => {
+            let fresh = try {
+                app.platform.crypto_ffi.random_bytes(app.platform.crypto_ffi.KEY_BYTES)?
+            } catch {
+                _ => return KeyResult.Unavailable,
+            }
+            match Keyring.store(fresh.view_of()) {
+                .Ok => KeyResult.Key(fresh),
+                .Unavailable => KeyResult.Unavailable,
+            }
+        }
+    }
+}
+
+// Removes the stored key (used by a full wipe).
+pub fn forget_key() -> bool needs { Keyring } {
+    Keyring.delete()
+}

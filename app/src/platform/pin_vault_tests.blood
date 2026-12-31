@@ -1,0 +1,69 @@
+namespace app.platform.pin_vault
+
+test "PIN rules: 4 to 6 ASCII digits" {
+    assert check_pin("1234") is PinCheck.Ok
+    assert check_pin("000000") is PinCheck.Ok
+    assert check_pin("98765") is PinCheck.Ok
+    assert check_pin("123") is PinCheck.TooShort
+    assert check_pin("") is PinCheck.TooShort
+    assert check_pin("1234567") is PinCheck.TooLong
+    assert check_pin("12a4") is PinCheck.NonDigit
+    assert check_pin("12 4") is PinCheck.NonDigit
+    assert check_pin("１２３４") is PinCheck.TooLong
+    assert check_pin("-123") is PinCheck.NonDigit
+    assert pin_is_valid("4321")
+    assert !pin_is_valid("12")
+}
+
+test "create and verify correct and incorrect PIN" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let rec = create_pin("4821")?
+        assert rec.starts_with("v1:2:67108864:32:")
+        assert !rec.contains("4821")
+        assert verify_pin("4821", rec) is PinVerify.Ok
+        assert verify_pin("4822", rec) is PinVerify.Wrong
+        assert verify_pin("", rec) is PinVerify.Wrong
+        assert verify_pin("48210", rec) is PinVerify.Wrong
+        // Fresh salt each time, so two records of the same PIN differ.
+        let rec2 = create_pin("4821")?
+        assert rec != rec2
+        assert verify_pin("4821", rec2) is PinVerify.Ok
+    }
+}
+
+test "malformed stored records fail closed" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        assert verify_pin("1234", "") is PinVerify.Malformed
+        assert verify_pin("1234", "garbage") is PinVerify.Malformed
+        assert verify_pin("1234", "v2:2:67108864:32:00:00") is PinVerify.Malformed
+        assert verify_pin("1234", "v1:0:67108864:32:00112233445566778899aabbccddeeff:00112233445566778899aabbccddeeff") is PinVerify.Malformed
+        // Short salt hex.
+        assert verify_pin("1234", "v1:2:67108864:32:0011:00112233445566778899aabbccddeeff") is PinVerify.Malformed
+        // Non-hex tag.
+        assert verify_pin("1234", "v1:2:67108864:32:00112233445566778899aabbccddeeff:zz") is PinVerify.Malformed
+        // Tag length mismatch.
+        let short = "v1:2:67108864:32:00112233445566778899aabbccddeeff:00112233445566778899aabbccddeeff00"
+        assert verify_pin("1234", short) is PinVerify.Malformed
+    }
+}
+
+test "parameter change: old records verify with stored params and rehash" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let old = create_pin_with_params("2468", 1, 16 * 1024 * 1024, 32)?
+        assert verify_pin("2468", old) is PinVerify.Ok
+        assert needs_rehash(old)
+        let refreshed = refresh_if_needed("2468", old)?
+        assert !needs_rehash(refreshed)
+        assert refreshed != old
+        assert verify_pin("2468", refreshed) is PinVerify.Ok
+        assert verify_pin("1357", refreshed) is PinVerify.Wrong
+    }
+}
+
+test "record from other output length still verifies" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let rec = create_pin_with_params("0000", 2, 16 * 1024 * 1024, 48)?
+        assert verify_pin("0000", rec) is PinVerify.Ok
+        assert needs_rehash(rec)
+    }
+}

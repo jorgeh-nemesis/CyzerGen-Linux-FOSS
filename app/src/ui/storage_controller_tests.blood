@@ -1,0 +1,98 @@
+namespace app.ui.storage_controller
+
+test "store document round-trips options, language, pin, lockout and auto-clear" {
+    let s = app.initial()
+    s.set_language(.En)
+    s.set_password_length(28)
+    s.set_exclude_similar(false)
+    s.set_auto_clear_seconds(90)
+    s.pin_record = "v1:2:67108864:32:00112233445566778899aabbccddeeff:00112233445566778899aabbccddeeff"
+    s.pin_enabled = true
+    s.lockout.failed_attempts = 4
+    s.lockout.wall_deadline_ms = 777
+    s.record_generated("secret-one", 55, 60.0)
+    s.record_generated("secret-two", 55, 60.0)
+
+    let doc = doc_from_state(s)
+    assert doc.version == 1
+    assert doc.language == "en"
+    assert doc.options.password_length == 28
+    assert !doc.options.exclude_similar
+    assert doc.auto_clear_seconds == 90
+    assert doc.pin is .Some(_)
+    assert doc.lockout_failed_attempts == 4
+    assert doc.lockout_wall_deadline_ms == 777
+    assert doc.history.len() == 2
+    assert doc.history[0] == "secret-two"
+    assert doc.history[1] == "secret-one"
+
+    let restored = app.initial()
+    apply_doc(mut restored, doc)
+    assert restored.lang == .En
+    assert restored.options.password_length == 28
+    assert !restored.options.exclude_similar
+    assert restored.auto_clear_seconds == 90
+    assert restored.pin_enabled
+    assert restored.locked
+    assert restored.pin_record.starts_with("v1:")
+    assert restored.lockout.failed_attempts == 4
+    assert restored.history.len() == 0
+    assert restored.saved_history.len() == 2
+    restored.unlock_session(true)
+    assert !restored.locked
+    assert restored.history.len() == 2
+    assert restored.history[0] == "secret-two"
+}
+
+test "locked state keeps persisted history while session is wiped" {
+    let s = app.initial()
+    s.record_generated("first", 55, 60.0)
+    s.record_generated("second", 55, 60.0)
+    s.pin_enabled = true
+    s.pin_record = "v1:record"
+    s.lock_session()
+    assert s.locked
+    assert s.history.len() == 0
+    assert s.saved_history.len() == 2
+
+    let doc = doc_from_state(s)
+    assert doc.history.len() == 2
+    assert doc.history[0] == "second"
+    assert doc.pin is .Some(_)
+
+    s.unlock_session(true)
+    assert s.history.len() == 2
+    assert s.history[0] == "second"
+}
+
+test "clear history updates the persisted snapshot" {
+    let s = app.initial()
+    s.record_generated("one", 55, 60.0)
+    s.record_generated("two", 55, 60.0)
+    s.clear_history()
+    let doc = doc_from_state(s)
+    assert doc.history.len() == 1
+    assert doc.history[0] == "two"
+}
+
+test "encrypted store round-trips appended auto-clear field" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let key = Vec.with_capacity<u8>(32)
+        for i in 0..32u8 {
+            key.push(i)
+        }
+        let s = app.initial()
+        s.set_auto_clear_seconds(75)
+        let doc = doc_from_state(s)
+        assert doc.auto_clear_seconds == 75
+        let blob = app.platform.secure_store.encode_doc_random(doc, key.view_of())?
+        let restored = match app.platform.secure_store.decode_blob(blob, key.view_of()) {
+            .Ok(d) => d,
+            _ => {
+                assert false
+                app.platform.secure_store.default_doc()
+            }
+        }
+        assert restored.auto_clear_seconds == 75
+    }
+}

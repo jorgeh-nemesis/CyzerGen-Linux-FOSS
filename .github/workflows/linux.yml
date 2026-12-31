@@ -1,0 +1,63 @@
+name: linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.27"
+
+jobs:
+  check-test-build:
+    name: check, test, build (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (pinned)
+        shell: bash
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          blood --version
+
+      - name: Install native build libraries
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld pkg-config \
+            libwayland-dev libxkbcommon-dev libdbus-1-dev \
+            libsecret-1-dev libglib2.0-dev \
+            libfontconfig-dev libfreetype-dev libharfbuzz-dev \
+            libx11-dev libxcb1-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libvulkan-dev
+
+      - name: zero-network guard
+        run: bash scripts/check-no-network.sh
+
+      - name: blood check
+        run: blood check
+
+      - name: blood test
+        run: blood test
+
+      - name: blood build
+        run: blood build app.main -o cyzer-gen
+
+      - name: PLAN.md progress check
+        run: python3 scripts/update-progress.py --check
+
+      - name: Upload built binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyzer-gen-linux-${{ github.sha }}
+          path: cyzer-gen
+          if-no-files-found: error
+          retention-days: 7

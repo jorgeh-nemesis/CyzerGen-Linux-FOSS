@@ -1,0 +1,223 @@
+namespace app.ui.generator_screen
+
+// Generator tab. Narrow keeps the single-column stack (presets, mode, option
+// panels, result hero) with stable `generator/...` keys; wide turns it into a
+// desktop workbench with controls on the left and the frosted result hero plus
+// a recent preview on the right.
+
+fn txt(s: app.AppState, key: app.i18n.Key) -> str {
+    app.i18n.text(s.lang, key)
+}
+
+/// A selectable chip, muted and non-interactive looking when `enabled` is false.
+priv fn chip_style(p: app.ui.theme.Palette, selected: bool, enabled: bool, mut v: ui.View<app.ui.messages.Msg>) -> ui.StyleId {
+    if !enabled {
+        return v.style(app.ui.theme.disabled_chip_style(p))
+    }
+    v.style(app.ui.theme.chip_style(p, selected))
+}
+
+fn draw_mode_selector(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let passphrase = s.options.is_passphrase_mode
+    let password_st = v.style(app.ui.theme.mode_pill_style(p, !passphrase))
+    let passphrase_st = v.style(app.ui.theme.mode_pill_style(p, passphrase))
+    let pill = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: 20.0
+        pad: ui.Insets.all(app.ui.theme.SPACE_XS)
+    })
+    v.row("mode", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_XS, style: pill }) { mut v =>
+        v.button_box("mode_password", txt(s, .ModePassword), .Fill, .Hug, password_st, .SetMode(false))
+        v.button_box("mode_passphrase", txt(s, .ModePassphrase), .Fill, .Hug, passphrase_st, .SetMode(true))
+    }
+}
+
+fn draw_presets(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let st = v.style(app.ui.theme.preset_chip_style(p))
+    let caption = v.style(app.ui.theme.caption_style(p))
+    v.col("presets", ui.Box { gap: app.ui.theme.SPACE_SM }) { mut v =>
+        v.text("presets_caption", txt(s, .LblPresets), caption)
+        v.row("presets_row0", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+            v.button_box("preset_nist", txt(s, .PresetNistStrong), .Fill, .Hug, st, .ApplyPreset(.NistStrong))
+            v.button_box("preset_memorable", txt(s, .PresetMemorable), .Fill, .Hug, st, .ApplyPreset(.Memorable))
+        }
+        v.row("presets_row1", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+            v.button_box("preset_pin", txt(s, .PresetPinOnly), .Fill, .Hug, st, .ApplyPreset(.PinOnly))
+            v.button_box("preset_url", txt(s, .PresetUrlSafe), .Fill, .Hug, st, .ApplyPreset(.UrlSafe))
+        }
+    }
+}
+
+fn draw_length(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let o = s.options
+    let value = o.password_length.to_f32()
+    let counter_text = std.text.show(o.password_length)
+    let caption = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_chip() })
+    let counter = v.style(ui.Style { color: .Some(p.accent), font: app.ui.theme.font_counter() })
+    let card = v.style(app.ui.theme.card_style(p))
+    let spec = ui.kit.SliderSpec {
+        min: app.domain.options.SLIDER_MIN_LENGTH.to_f32()
+        max: app.domain.options.SLIDER_MAX_LENGTH.to_f32()
+        step: 1.0
+        width: app.ui.controls.generator_slider_width(mut v, wide)
+    }
+    v.col("length", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.row("length_head", ui.Box { align: .Center }) { mut v =>
+            v.text("length_label", txt(s, .LblPasswordLength), caption)
+            v.space()
+            v.text("length_value", counter_text, counter)
+        }
+        app.ui.controls.slider(mut v, "length_slider", txt(s, .LblPasswordLength), value, spec, p, |val| .SetLength(std.f32.round(val).to_u64()))
+    }
+}
+
+fn draw_word_count(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let o = s.options
+    let value = o.word_count.to_f32()
+    let counter_text = std.text.show(o.word_count)
+    let caption = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_chip() })
+    let counter = v.style(ui.Style { color: .Some(p.accent), font: app.ui.theme.font_counter() })
+    let card = v.style(app.ui.theme.card_style(p))
+    let spec = ui.kit.SliderSpec {
+        min: app.domain.options.SLIDER_MIN_WORDS.to_f32()
+        max: app.domain.options.SLIDER_MAX_WORDS.to_f32()
+        step: 1.0
+        width: app.ui.controls.generator_slider_width(mut v, wide)
+    }
+    v.col("words", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.row("words_head", ui.Box { align: .Center }) { mut v =>
+            v.text("words_label", txt(s, .LblWordCount), caption)
+            v.space()
+            v.text("words_value", counter_text, counter)
+        }
+        app.ui.controls.slider(mut v, "words_slider", txt(s, .LblWordCount), value, spec, p, |val| .SetWordCount(std.f32.round(val).to_u64()))
+    }
+}
+
+fn charset_value(o: app.domain.options.Options, set: app.CharacterSet) -> bool {
+    match set {
+        .Lower => o.lower
+        .Upper => o.upper
+        .Digits => o.digits
+        .Symbols => o.symbols
+    }
+}
+
+fn draw_charset_chip(
+    s: app.AppState,
+    p: app.ui.theme.Palette,
+    mut v: ui.View<app.ui.messages.Msg>,
+    key: str,
+    label_key: app.i18n.Key,
+    set: app.CharacterSet,
+    enabled_count: u64,
+) {
+    let active = charset_value(s.options, set)
+    let is_last = active && enabled_count <= 1
+    let st = chip_style(p, active, !is_last, mut v)
+    v.button_box(key, txt(s, label_key), .Fill, .Hug, st, .SetCharacterSet(set, !active))
+}
+
+fn draw_character_sets(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let count = app.domain.options.enabled_character_set_count(s.options)
+    let caption = v.style(app.ui.theme.caption_style(p))
+    let card = v.style(app.ui.theme.card_style(p))
+    v.col("charsets", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.text("charsets_caption", txt(s, .LblCharacterSets), caption)
+        v.row("charsets_row0", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+            draw_charset_chip(s, p, mut v, "charset_lower", .ChipLowercase, .Lower, count)
+            draw_charset_chip(s, p, mut v, "charset_upper", .ChipUppercase, .Upper, count)
+        }
+        v.row("charsets_row1", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+            draw_charset_chip(s, p, mut v, "charset_digits", .ChipDigits, .Digits, count)
+            draw_charset_chip(s, p, mut v, "charset_symbols", .ChipSymbols, .Symbols, count)
+        }
+    }
+}
+
+fn draw_password_options(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let caption = v.style(app.ui.theme.caption_style(p))
+    draw_length(s, p, wide, mut v)
+    draw_character_sets(s, p, mut v)
+    let card = v.style(app.ui.theme.card_style(p))
+    v.col("advanced", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_XS, style: card }) { mut v =>
+        v.text("advanced_caption", txt(s, .LblAdvanced), caption)
+        app.ui.controls.switch(mut v, "exclude_similar", txt(s, .ChkExcludeSimilar), s.options.exclude_similar, .SetExcludeSimilar(!s.options.exclude_similar), p)
+        app.ui.controls.switch(mut v, "url_safe", txt(s, .PresetUrlSafe), s.options.use_url_safe_symbols, .SetUrlSafe(!s.options.use_url_safe_symbols), p)
+    }
+}
+
+fn draw_passphrase_options(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let caption = v.style(app.ui.theme.caption_style(p))
+    draw_word_count(s, p, wide, mut v)
+    let card = v.style(app.ui.theme.card_style(p))
+    v.col("advanced", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_XS, style: card }) { mut v =>
+        v.text("advanced_caption", txt(s, .LblAdvanced), caption)
+        app.ui.controls.switch(mut v, "capitalize", txt(s, .ChkCapitalize), s.options.capitalize_words, .SetCapitalize(!s.options.capitalize_words), p)
+    }
+}
+
+fn draw_options(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    if s.options.is_passphrase_mode {
+        draw_passphrase_options(s, p, wide, mut v)
+    } else {
+        draw_password_options(s, p, wide, mut v)
+    }
+}
+
+/// Recent entries preview beneath the hero in the wide workbench.
+fn draw_recent_preview(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    if s.history.len() <= 1 {
+        return
+    }
+    let caption = v.style(app.ui.theme.caption_style(p))
+    let card = v.style(app.ui.theme.card_style(p))
+    let row_st = v.style(ui.Style {
+        bg: .Some(p.surface_elevated)
+        hover_bg: .Some(p.surface_highlight)
+        color: .Some(p.text_secondary)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: app.ui.theme.RADIUS_SMALL
+        pad: ui.Insets.xy(app.ui.theme.SPACE_MD, app.ui.theme.SPACE_SM)
+        font: app.ui.theme.font_history()
+    })
+    let limit = std.num.min<u64>(s.history.len(), 4)
+    v.col("recent_preview", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM, style: card }) { mut v =>
+        v.text("recent_caption", txt(s, .LblRecent), caption)
+        v.col("recent_list", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_XS }) { mut v =>
+            for i in 1..limit {
+                v.button_box("recent_entry${i}", s.history[i].clone(), .Fill, .Hug, row_st, .CopyRecent(i))
+            }
+        }
+    }
+}
+
+/// Main draw function for the narrow (single-column) Generator tab.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    v.col("generator", ui.Box { gap: app.ui.theme.SPACE_LG }) { mut v =>
+        draw_presets(s, p, mut v)
+        draw_mode_selector(s, p, mut v)
+        draw_options(s, p, false, mut v)
+        app.ui.result_card.draw(s, p, mut v)
+    }
+}
+
+/// Wide Generator tab: controls left, frosted result hero right.
+pub fn draw_wide(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    v.col("generator", ui.Box { gap: app.ui.theme.SPACE_LG }) { mut v =>
+        v.row("workspace", ui.Box { w: .Fill, gap: app.ui.theme.WIDE_COLUMN_GAP, align: .Start }) { mut v =>
+            v.col("controls", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_LG }) { mut v =>
+                draw_presets(s, p, mut v)
+                draw_mode_selector(s, p, mut v)
+                draw_options(s, p, true, mut v)
+            }
+            v.col("result_col", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_LG }) { mut v =>
+                app.ui.result_card.draw(s, p, mut v)
+                draw_recent_preview(s, p, mut v)
+            }
+        }
+    }
+}

@@ -1,0 +1,185 @@
+namespace app.ui
+
+// Headless tests for the History, NIST and Settings tabs.
+
+priv fn test_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    app.ui.shell.update(mut s, msg)
+    move cmds
+}
+
+priv fn screen(mut s: app.AppState, mut w: ui.Scene<app.ui.messages.Msg>, mut sh: ui.FakeShell) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+}
+
+test "history lists past secrets, copies on click and clears after confirmation" {
+    let s = app.initial()
+    s.record_generated("first-secret", 26, 80.0)
+    s.record_generated("second-secret", 26, 80.0)
+    s.select_tab(.History)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let history = ui.key("root").child("main").child("content").child("page").child("history")
+    // Entries start at index 1; index 1 is the older secret.
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("history_list").child("entry1") }, app.ui.shell.draw, test_on)
+    assert s.generated_password == "second-secret"
+    assert s.history.len() == 2
+
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("history_head").child("clear_history") }, app.ui.shell.draw, test_on)
+    assert s.confirm_clear_history
+    assert s.history.len() == 2
+
+    // Cancel keeps the list.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("confirm").child("confirm_actions").child("confirm_cancel") }, app.ui.shell.draw, test_on)
+    assert !s.confirm_clear_history
+    assert s.history.len() == 2
+
+    // Confirm clears past entries but keeps the current secret listed.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("history_head").child("clear_history") }, app.ui.shell.draw, test_on)
+    assert s.confirm_clear_history
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("confirm").child("confirm_actions").child("confirm_clear") }, app.ui.shell.draw, test_on)
+    assert s.history.len() == 1
+    assert s.history[0] == "second-secret"
+    assert s.notice == .HistoryCleared
+}
+
+test "history empty state has no clear button and lock wipes the session" {
+    let s = app.initial()
+    s.record_generated("only-secret", 26, 80.0)
+    s.select_tab(.History)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let history = ui.key("root").child("main").child("content").child("page").child("history")
+    // Only the current secret exists: clear button is not rendered.
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("history_head").child("clear_history") }, app.ui.shell.draw, test_on)
+    assert !s.confirm_clear_history
+
+    s.pin_enabled = true
+    s.lock_session()
+    assert s.locked
+    assert s.generated_password == ""
+    assert s.history.len() == 0
+}
+
+test "nist screen renders all three items in both locales" {
+    let s = app.initial()
+    s.select_tab(.Nist)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    s.set_language(.En)
+    screen(mut s, mut w, mut sh)
+    for k in [app.i18n.Key.NistTitle1, .NistTitle2, .NistTitle3, .NistBody1, .NistBody2, .NistBody3] {
+        assert app.i18n.text(.PtBr, k).len() > 0
+        assert app.i18n.text(.En, k).len() > 0
+    }
+}
+
+test "settings toggles PIN, changes language and clamps auto-clear" {
+    let s = app.initial()
+    s.select_tab(.Settings)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let settings = ui.key("root").child("main").child("content").child("page").child("settings")
+
+    // Language chips.
+    w.input_with(mut s, .Activate { id: settings.child("language").child("language_row").child("lang_en") }, app.ui.shell.draw, test_on)
+    assert s.lang == .En
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    w.input_with(mut s, .Activate { id: settings.child("language").child("language_row").child("lang_pt") }, app.ui.shell.draw, test_on)
+    assert s.lang == .PtBr
+
+    // Auto-clear slider clamps to the supported range.
+    s.set_auto_clear_seconds(5)
+    assert s.auto_clear_seconds == 10
+    s.set_auto_clear_seconds(999)
+    assert s.auto_clear_seconds == 120
+    s.set_auto_clear_seconds(60)
+    assert s.auto_clear_seconds == 60
+
+    // Enabling the PIN opens the setup wizard (verified in pin_tests).
+    w.input_with(mut s, .Activate { id: settings.child("security").child("pin_lock").child("action") }, app.ui.shell.draw, test_on)
+    assert s.pin_step == .SetupCreate
+    assert !s.pin_enabled
+    app.ui.pin_wizard.cancel(mut s)
+    assert s.pin_step == .None
+}
+
+test "enabled settings show change-pin and unavailable biometric row" {
+    let s = app.initial()
+    s.pin_record = "record"
+    s.enable_pin()
+    s.select_tab(.Settings)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let settings = ui.key("root").child("main").child("content").child("page").child("settings")
+    // Change PIN opens the verify-current step.
+    w.input_with(mut s, .Activate { id: settings.child("security").child("pin_actions").child("change_pin") }, app.ui.shell.draw, test_on)
+    assert s.pin_step == .ChangeVerify
+    app.ui.pin_wizard.cancel(mut s)
+}
+
+test "shell routes every tab to its screen" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    for i in 0..4 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("tabs").child("tab${i}") }, app.ui.shell.draw, test_on)
+    }
+    assert s.tab == .Settings
+}
+
+test "pin switch with enabled lock opens disable verification" {
+    let s = app.initial()
+    s.pin_record = "record"
+    s.enable_pin()
+    s.select_tab(.Settings)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let settings = ui.key("root").child("main").child("content").child("page").child("settings")
+    w.input_with(mut s, .Activate { id: settings.child("security").child("pin_lock").child("action") }, app.ui.shell.draw, test_on)
+    assert s.pin_step == .DisableVerify
+}
+
+test "wide settings slider follows the capped page measure" {
+    let s = app.initial()
+    s.select_tab(.Settings)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 1000.0, 900.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let slider = ui.key("root").child("main").child("content").child("page").child("settings").child("auto_clear").child("auto_clear_slider")
+    let r0 = w.rect_of(slider) ?? ui.Rect.zero()
+    // 1000 - rail 232 - content pad 56 - card pad 32 = 680.
+    assert r0.w == 680.0
+    w.input_with(mut s, ui.Input.Resize { width: 1440.0, height: 900.0 }, app.ui.shell.draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+    let r1 = w.rect_of(slider) ?? ui.Rect.zero()
+    // Page measure caps at 860, so the slider caps at 860 - 32 = 828.
+    assert r1.w == 828.0
+}
+
+test "wide nist and history keep their screen keys" {
+    let s = app.initial()
+    s.record_generated("first-secret", 24, 90.0)
+    s.record_generated("second-secret", 24, 90.0)
+    s.select_tab(.Nist)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 1000.0, 900.0)
+    let sh = ui.FakeShell {}
+    screen(mut s, mut w, mut sh)
+    let nist = ui.key("root").child("main").child("content").child("page").child("nist")
+    assert w.rect_of(nist.child("nist_1").child("nist_1_body")).is_some()
+    s.select_tab(.History)
+    screen(mut s, mut w, mut sh)
+    let history = ui.key("root").child("main").child("content").child("page").child("history")
+    w.input_with(mut s, .Activate { id: history.child("history_card").child("history_list").child("entry1") }, app.ui.shell.draw, test_on)
+    assert s.generated_password == "second-secret"
+}

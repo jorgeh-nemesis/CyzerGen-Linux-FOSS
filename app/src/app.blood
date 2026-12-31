@@ -1,0 +1,374 @@
+namespace app
+
+// Pure app state and navigation contract. No I/O, no platform types: the UI
+// dispatches events here and platform services (clipboard, storage, RNG) stay
+// behind their own module boundaries.
+
+@derive(Copy, Eq)
+pub enum Tab { Generator, Nist, History, Settings }
+
+@derive(Copy, Eq)
+pub enum Language { PtBr, En }
+
+@derive(Copy, Eq)
+pub enum CharacterSet { Lower, Upper, Digits, Symbols }
+
+/// Transient feedback line; the UI maps each notice to an i18n key.
+/// Active PIN wizard step. `.None` means no wizard is open.
+@derive(Copy, Eq)
+pub enum PinStep {
+    None,
+    SetupCreate,
+    SetupConfirm,
+    ChangeVerify,
+    ChangeCreate,
+    ChangeConfirm,
+    DisableVerify,
+}
+
+/// Validation / verification feedback shown inside the PIN wizard.
+@derive(Copy, Eq)
+pub enum PinError {
+    None,
+    Short,
+    Mismatch,
+    WrongPin,
+    Storage,
+}
+
+@derive(Copy, Eq)
+pub enum Notice {
+    None,
+    Copied,
+    ClipboardCleared,
+    HistoryCleared,
+    PinEnabled,
+    PinDisabled,
+    PinChanged,
+    WrongPin,
+    PinTooShort,
+    PinMismatch,
+    StorageUnavailable,
+    TokenIncorrect,
+    TokenLocked,
+}
+
+pub struct AppState {
+    pub tab: Tab = .Generator
+    pub lang: Language = .PtBr
+    pub locked: bool = false
+    pub pin_enabled: bool = false
+    pub lockout_remaining_ms: u64 = 0
+    pub options: app.domain.options.Options = app.domain.options.Options {}
+    pub generated_password: str = ""
+    pub charset_size: u64 = 0
+    pub entropy: f64 = 0.0
+    pub preview_entropy: f64 = 0.0
+    pub history: Vec<str> = Vec.new<str>()
+    /// Last persisted history, kept across a lock so unlock can reload it
+    /// (only when the keyring/store is available; session-only otherwise).
+    pub saved_history: Vec<str> = Vec.new<str>()
+    /// Settings: clipboard auto-clear delay in seconds (10..120).
+    pub auto_clear_seconds: u64 = 45
+    /// PIN verifier record (Argon2id format from `platform/pin_vault`), empty
+    /// when no lock PIN is configured.
+    pub pin_record: str = ""
+    /// Active PIN wizard (setup / change / disable). `.None` when closed.
+    pub pin_step: PinStep = .None
+    /// Digits currently buffered in the PIN pad or wizard (4..6).
+    pub pin_input: str = ""
+    /// First PIN entry held while the wizard waits for confirmation.
+    pub pin_first: str = ""
+    pub pin_error: PinError = .None
+    /// Persisted lockout counters and deadlines (P3-04 policy).
+    pub lockout: app.platform.lockout.LockoutStore = app.platform.lockout.LockoutStore {}
+    /// Clipboard ownership state for the auto-clear timer.
+    pub clipboard: app.platform.clipboard.ClipboardManager = app.platform.clipboard.ClipboardManager {}
+    /// Native window handle used for clipboard I/O (0 until the window opens).
+    pub clipboard_host: u64 = 0
+    /// History tab: inline clear-all confirmation is open.
+    pub confirm_clear_history: bool = false
+    pub notice: Notice = .None
+    /// Monotonic counter the UI uses to fade transient feedback without storing timers here.
+    pub notice_seq: u64 = 0
+    /// Live content viewport metrics mirrored from `Scene` so the shell can paint a
+    /// frosted scroll indicator above the scroll container without changing key paths.
+    pub scroll_x: f32 = 0.0
+    pub scroll_y: f32 = 0.0
+    pub scroll_w: f32 = 0.0
+    pub scroll_h: f32 = 0.0
+    pub scroll_offset: f32 = 0.0
+    pub scroll_most: f32 = 0.0
+    /// Pending scrollbar target offset, applied to the live scene after draw. Negative = none.
+    pub scroll_request: f32 = -1.0
+}
+
+pub fn initial() -> AppState {
+    let s = AppState {}
+    s.preview_entropy = compute_preview(s.options)
+    s
+}
+
+pub fn compute_preview(o: app.domain.options.Options) -> f64 {
+    app.domain.entropy.preview_bits(
+        o.is_passphrase_mode,
+        o.password_length,
+        o.word_count,
+        app.domain.word_list.WORD_COUNT,
+        app.domain.options.effective_pool_size(o),
+    )
+}
+
+pub fn AppState.select_tab(mut s: AppState, tab: Tab) {
+    s.tab = tab
+}
+
+pub fn AppState.set_language(mut s: AppState, lang: Language) {
+    s.lang = lang
+}
+
+pub fn AppState.show_notice(mut s: AppState, notice: Notice) {
+    s.notice = notice
+    s.notice_seq += 1
+}
+
+pub fn AppState.clear_notice(mut s: AppState) {
+    s.notice = .None
+}
+
+// Lock: session secrets (current password and history) are wiped immediately.
+pub const MIN_AUTO_CLEAR_SECONDS: u64 = 10
+pub const MAX_AUTO_CLEAR_SECONDS: u64 = 120
+
+pub fn AppState.lock_session(mut s: AppState) {
+    if !s.pin_enabled {
+        return
+    }
+    s.locked = true
+    s.generated_password = ""
+    s.history.clear()
+    s.confirm_clear_history = false
+    s.pin_step = .None
+    s.pin_input = ""
+    s.pin_first = ""
+    s.pin_error = .None
+    s.notice = .None
+}
+
+/// Settings: clamp and store the clipboard auto-clear delay.
+pub fn AppState.set_auto_clear_seconds(mut s: AppState, seconds: u64) {
+    s.auto_clear_seconds = std.num.clamp(seconds, MIN_AUTO_CLEAR_SECONDS, MAX_AUTO_CLEAR_SECONDS)
+}
+
+/// History: ask for confirmation before clearing (opening the inline dialog).
+pub fn AppState.request_clear_history(mut s: AppState) {
+    if s.history.len() == 0 {
+        return
+    }
+    s.confirm_clear_history = true
+}
+
+pub fn AppState.cancel_clear_history(mut s: AppState) {
+    s.confirm_clear_history = false
+}
+
+/// History: confirmed clear keeps the current secret listed (Android behavior).
+pub fn AppState.confirm_clear_history(mut s: AppState) {
+    if !s.confirm_clear_history {
+        return
+    }
+    s.confirm_clear_history = false
+    s.clear_history()
+}
+
+pub fn AppState.unlock_session(mut s: AppState, verified: bool) {
+    if verified {
+        s.locked = false
+        s.lockout_remaining_ms = 0
+        s.notice = .None
+        // Reload the persisted history after a lock wipe.
+        let restored = Vec.with_capacity<str>(app.domain.options.HISTORY_LIMIT)
+        for i in 0..s.saved_history.len() {
+            if restored.len() >= app.domain.options.HISTORY_LIMIT {
+                break
+            }
+            restored.push(s.saved_history[i].clone())
+        }
+        s.history = move restored
+    }
+}
+
+// Enabling the PIN keeps the app open (the wizard just completed verification).
+pub fn AppState.enable_pin(mut s: AppState) {
+    s.pin_enabled = true
+    s.locked = false
+    s.show_notice(.PinEnabled)
+}
+
+// Disabling the PIN requires the caller to have verified it first.
+pub fn AppState.disable_pin(mut s: AppState) {
+    s.pin_enabled = false
+    s.locked = false
+    s.lockout_remaining_ms = 0
+    s.show_notice(.PinDisabled)
+}
+
+pub fn AppState.set_lockout_remaining(mut s: AppState, ms: u64) {
+    s.lockout_remaining_ms = ms
+}
+
+// Applies new options (a preset or a control edit) and refreshes live preview entropy.
+pub fn AppState.set_options(mut s: AppState, o: app.domain.options.Options) {
+    s.options = o
+    if s.options.password_length < app.domain.options.MIN_PASSWORD_LENGTH {
+        s.options.password_length = app.domain.options.MIN_PASSWORD_LENGTH
+    }
+    if s.options.password_length > app.domain.options.MAX_PASSWORD_LENGTH {
+        s.options.password_length = app.domain.options.MAX_PASSWORD_LENGTH
+    }
+    if s.options.word_count < app.domain.options.MIN_WORD_COUNT {
+        s.options.word_count = app.domain.options.MIN_WORD_COUNT
+    }
+    if s.options.word_count > app.domain.options.MAX_WORD_COUNT {
+        s.options.word_count = app.domain.options.MAX_WORD_COUNT
+    }
+    s.preview_entropy = compute_preview(s.options)
+}
+
+pub fn AppState.apply_preset(mut s: AppState, preset: app.domain.options.Preset) {
+    s.set_options(app.domain.options.apply_preset(s.options, preset))
+}
+
+pub fn AppState.set_mode(mut s: AppState, passphrase: bool) {
+    let o = s.options
+    o.is_passphrase_mode = passphrase
+    s.set_options(o)
+}
+
+pub fn AppState.set_password_length(mut s: AppState, length: u64) {
+    let o = s.options
+    o.password_length = length
+    s.set_options(o)
+}
+
+pub fn AppState.set_word_count(mut s: AppState, count: u64) {
+    let o = s.options
+    o.word_count = count
+    s.set_options(o)
+}
+
+pub fn AppState.set_capitalize_words(mut s: AppState, enabled: bool) {
+    let o = s.options
+    o.capitalize_words = enabled
+    s.set_options(o)
+}
+
+pub fn AppState.set_exclude_similar(mut s: AppState, enabled: bool) {
+    let o = s.options
+    o.exclude_similar = enabled
+    s.set_options(o)
+}
+
+/// Toggles one character class. Returns false (and changes nothing) when asked
+/// to disable the last enabled class, mirroring Android's guard.
+pub fn AppState.set_character_set(mut s: AppState, set: CharacterSet, enabled: bool) -> bool {
+    let o = s.options
+    let currently = match set {
+        .Lower => o.lower,
+        .Upper => o.upper,
+        .Digits => o.digits,
+        .Symbols => o.symbols,
+    }
+    if currently && !enabled && app.domain.options.enabled_character_set_count(o) <= 1 {
+        return false
+    }
+    match set {
+        .Lower => o.lower = enabled,
+        .Upper => o.upper = enabled,
+        .Digits => o.digits = enabled,
+        .Symbols => o.symbols = enabled,
+    }
+    s.set_options(o)
+    true
+}
+
+/// Records a generated secret: updates result, entropy and the newest-first
+/// recent list (capped at HISTORY_LIMIT).
+pub fn AppState.record_generated(mut s: AppState, password: str, pool_size: u64, entropy_bits: f64) {
+    s.generated_password = password.clone()
+    s.charset_size = pool_size
+    s.entropy = entropy_bits
+    s.preview_entropy = entropy_bits
+    if !s.generated_password.is_empty() {
+        let next = Vec.with_capacity<str>(app.domain.options.HISTORY_LIMIT)
+        next.push(s.generated_password.clone())
+        for i in 0..s.history.len() {
+            if next.len() >= app.domain.options.HISTORY_LIMIT {
+                break
+            }
+            next.push(s.history[i].clone())
+        }
+        s.history = move next
+        s.sync_saved_history()
+    }
+}
+
+/// Copies the current session history into the persisted snapshot.
+pub fn AppState.sync_saved_history(mut s: AppState) {
+    let copy = Vec.with_capacity<str>(s.history.len())
+    for i in 0..s.history.len() {
+        copy.push(s.history[i].clone())
+    }
+    s.saved_history = move copy
+}
+
+/// Clears the recent list but keeps the current secret listed (Android behavior).
+pub fn AppState.clear_history(mut s: AppState) {
+    let next = Vec.new<str>()
+    if !s.generated_password.is_empty() {
+        next.push(s.generated_password.clone())
+    }
+    s.history = move next
+    AppState.sync_saved_history(mut s)
+    s.show_notice(.HistoryCleared)
+}
+
+/// Wipes the current secret and the recent list (lock and logout equivalent).
+pub fn AppState.reset_session(mut s: AppState) {
+    s.generated_password = ""
+    s.history.clear()
+    s.saved_history.clear()
+    s.confirm_clear_history = false
+}
+
+/// Wipes a just-typed PIN from the transient input buffer.
+pub fn AppState.clear_pin_input(mut s: AppState) {
+    s.pin_input = ""
+}
+
+pub fn AppState.pin_append_digit(mut s: AppState, digit: u8) {
+    if digit > 9 || s.pin_input.len() >= app.platform.pin_vault.MAX_PIN_LEN {
+        return
+    }
+    let digits: [str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    s.pin_input.push(digits[digit])
+    s.pin_error = .None
+}
+
+pub fn AppState.pin_backspace(mut s: AppState) {
+    if s.pin_input.is_empty() {
+        return
+    }
+    let next = s.pin_input[0..s.pin_input.len() - 1].clone()
+    s.pin_input = next
+    s.pin_error = .None
+}
+
+/// Lock/session flow: call right after enabling the PIN or at startup when the
+/// stored document has a PIN. Also refreshes the displayed lockout remaining.
+pub fn AppState.lock_on_launch(mut s: AppState) {
+    if !s.pin_enabled {
+        return
+    }
+    s.lock_session()
+}

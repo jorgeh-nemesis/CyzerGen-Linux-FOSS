@@ -1,0 +1,53 @@
+namespace app.domain.entropy
+
+// Entropy math and strength thresholds, ported from Android
+// `domain/EntropyCalculator.kt` and `domain/PasswordGenerator.kt`.
+
+@derive(Copy, Eq)
+pub enum Strength { Weak, Fair, Strong, VeryStrong }
+
+/// bits = length * log2(char_set_size); empty password or empty pool is 0 bits.
+pub fn calculate_bits(password: str, char_set_size: u64) -> f64 {
+    if password.len() == 0 || char_set_size == 0 {
+        return 0.0
+    }
+    // Length is measured in characters, as in the Android implementation.
+    let chars: u64 = 0
+    for _c in std.text.chars(password) {
+        chars += 1
+    }
+    chars.to_f64() * std.f64.log2(char_set_size.to_f64())
+}
+
+/// Strength thresholds: <40 Weak, <60 Fair, <80 Strong, otherwise Very Strong.
+pub fn get_strength(entropy: f64) -> Strength {
+    if entropy < 40.0 {
+        return .Weak
+    }
+    if entropy < 60.0 {
+        return .Fair
+    }
+    if entropy < 80.0 {
+        return .Strong
+    }
+    .VeryStrong
+}
+
+/// Entropy of a passphrase: log2(word_list_size) bits per word.
+pub fn passphrase_bits(word_list_size: u64, word_count: u64) -> f64 {
+    if word_list_size == 0 {
+        return 0.0
+    }
+    std.f64.log2(word_list_size.to_f64()) * word_count.to_f64()
+}
+
+/// Live preview entropy for the current options, matching `GeneratorViewModel.recomputePreview`.
+pub fn preview_bits(is_passphrase: bool, password_length: u64, word_count: u64, word_list_size: u64, pool: u64) -> f64 {
+    if is_passphrase {
+        return passphrase_bits(word_list_size, word_count)
+    }
+    if pool == 0 {
+        return 0.0
+    }
+    password_length.to_f64() * std.f64.log2(pool.to_f64())
+}

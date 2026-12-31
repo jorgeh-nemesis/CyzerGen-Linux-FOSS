@@ -1,0 +1,27 @@
+== date: 2026-12-30T05:44:13-04:00
+== host: "Fedora Linux 45 (Workstation Edition)" / Linux 7.3.11-300.fc45.x86_64 x86_64
+== blood --version
+blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+
+== blood-ns test -k crypto_ffi -k keyring
+note: test verdict cache disabled for app: native link inputs could not be proved
+ok listed=0 picked=16 executed=16 passed=16 failed=0 skipped=0 refused=0
+exit=0
+
+== bundled libsodium ABI check
+ 0x000000000000000e (SONAME)             Library soname: [libsodium.so.23]
+fe00408090ea084504d7cb0130af56a22554fe299034b864551b65a64ca8a7b5  app/vendor/libsodium/lib/libsodium.so.23
+00000000000133b0 T crypto_aead_xchacha20poly1305_ietf_encrypt
+0000000000013c80 T crypto_aead_xchacha20poly1305_ietf_decrypt
+000000000001e010 T crypto_hash_sha256
+000000000001fcd0 T crypto_pwhash
+0000000000023360 T randombytes_buf
+0000000000024430 T sodium_init
+0000000000024800 T sodium_memzero
+
+== libsecret FFI shim symbols linked into app build
+
+== host Secret Service availability (user session)
+secret-tool store: ok
+secret-tool lookup: unavailable/other
+secret-tool clear: ok

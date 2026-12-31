@@ -1,0 +1,324 @@
+namespace app.ui.shell
+
+priv fn test_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    update(mut s, msg)
+    move cmds
+}
+
+test "tab keys cover all four tabs and are unique" {
+    let seen = Vec.new<str>()
+    for t in TABS {
+        let k = tab_key(t)
+        assert app.i18n.text(.PtBr, k).len() > 0
+        assert app.i18n.text(.En, k).len() > 0
+        for prev in seen {
+            assert prev != app.i18n.key_name(k)
+        }
+        seen.push(app.i18n.key_name(k).clone())
+    }
+    assert TABS.len() == 4
+}
+
+test "shell update selects tabs and toggles language" {
+    let s = app.initial()
+    assert s.tab == .Generator
+    update(mut s, .SelectTab(.Nist))
+    assert s.tab == .Nist
+    update(mut s, .SelectTab(.History))
+    assert s.tab == .History
+    update(mut s, .SelectTab(.Settings))
+    assert s.tab == .Settings
+    assert s.lang == .PtBr
+    update(mut s, .ToggleLanguage)
+    assert s.lang == .En
+    update(mut s, .ToggleLanguage)
+    assert s.lang == .PtBr
+}
+
+test "every non-None notice maps to a real copy key" {
+    let s = app.initial()
+    let notices: [app.Notice; 12] = [
+        .Copied, .ClipboardCleared, .HistoryCleared, .PinEnabled, .PinDisabled, .PinChanged,
+        .WrongPin, .PinTooShort, .PinMismatch, .StorageUnavailable, .TokenIncorrect, .TokenLocked,
+    ]
+    for n in notices {
+        let key = notice_key(n)
+        assert key.is_some()
+        let .Some(k) = key else { assert false; return }
+        assert app.i18n.text(.PtBr, k).len() > 0
+        assert app.i18n.text(.En, k).len() > 0
+    }
+    assert notice_key(.None).is_none()
+    s.clear_notice()
+}
+
+test "shell draws header, tabs, content and status line" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // Activating the NIST tab routes through the shell handler.
+    w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("tabs").child("tab1") }, draw, test_on)
+    assert s.tab == .Nist
+    // Language switch button flips the locale.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("header").child("lang") }, draw, test_on)
+    assert s.lang == .En
+}
+
+test "shell status line shows and dismisses a notice" {
+    let s = app.initial()
+    s.show_notice(.Copied)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let dismiss = ui.key("root").child("main").child("status").child("status_row").child("status_dismiss")
+    w.input_with(mut s, .Activate { id: dismiss }, draw, test_on)
+    assert s.notice == .None
+}
+
+test "lock overlay blocks navigation behind it" {
+    let s = app.initial()
+    s.pin_enabled = true
+    s.lock_session()
+    assert s.locked
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // The overlay is drawn above the tab bar; clicking a tab underneath must not navigate.
+    w.input_with(mut s, .Activate { id: ui.key("root").child("main").child("tabs").child("tab2") }, draw, test_on)
+    assert s.tab == .Generator
+    assert s.locked
+}
+
+test "window chrome and backdrop follow live viewport resizes" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let bg = root.child("ambient_bg")
+    let tabs = root.child("main").child("tabs")
+    let indicator = root.child("main").child("tab_indicator_row").child("tab_indicator")
+    let .Some(bg0) = w.rect_of(bg) else { assert false; return }
+    let t0 = w.rect_of(tabs) ?? ui.Rect.zero()
+    let i0 = w.rect_of(indicator) ?? ui.Rect.zero()
+    assert bg0.w == 560.0 && bg0.h == 860.0
+    assert t0.w == 528.0
+    assert i0.w == 108.0
+
+    w.input_with(mut s, ui.Input.Resize { width: 800.0, height: 720.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let .Some(bg1) = w.rect_of(bg) else { assert false; return }
+    let t1 = w.rect_of(tabs) ?? ui.Rect.zero()
+    let i1 = w.rect_of(indicator) ?? ui.Rect.zero()
+    assert bg1.w == 800.0 && bg1.h == 720.0
+    assert t1.w == 768.0
+    assert i1.w == 168.0
+}
+
+test "lock card layer fits the resized viewport" {
+    let s = app.initial()
+    s.pin_enabled = true
+    s.lock_session()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let card = root.child("lock_card_layer").child("lock_card")
+    let ambient = root.child("lock_ambient")
+    let c0 = w.rect_of(card) ?? ui.Rect.zero()
+    assert c0.w == 400.0 && c0.h == 640.0
+
+    w.input_with(mut s, ui.Input.Resize { width: 420.0, height: 520.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let c1 = w.rect_of(card) ?? ui.Rect.zero()
+    let .Some(a1) = w.rect_of(ambient) else { assert false; return }
+    assert c1.w == 388.0 && c1.h == 488.0
+    assert a1.w == 420.0 && a1.h == 520.0
+}
+
+test "non-fullscreen content scrolls with wheel on every tab" {
+    for tab in TABS {
+        let s = app.initial()
+        s.tab = tab
+        let w = ui.Scene.open<app.ui.messages.Msg>(128, 420.0, 520.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let content = ui.key("root").child("main").child("content")
+        let r = w.scroll_range_of(content)
+        let .Some(range) = r else { assert false; return }
+        if range.most <= 0.0 { continue }
+        w.input_with(mut s, .Wheel { x: 210.0, y: 300.0, dy: 120.0 }, draw, test_on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.eph.scroll_of(content) > 0.0
+        let offset = w.eph.scroll_of(content)
+        let _ = sync_scroll_state(mut s, w)
+        assert s.scroll_most > 0.0
+        let g = scrollbar_layout(s)
+        assert g.is_some()
+        let .Some(bar) = g else { assert false; return }
+        assert bar.thumb_h >= SCROLLBAR_MIN_THUMB && bar.thumb_h <= bar.track_h
+        assert s.scroll_offset == offset && s.scroll_offset == w.eph.scroll_of(content)
+        assert bar.track_x >= 0.0 && bar.track_x + bar.track_w <= 420.0
+        assert bar.track_y >= 0.0 && bar.track_y + bar.track_h <= 520.0
+    }
+}
+
+test "scrollbar appears only when the resized viewport overflows" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 420.0, 520.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert sync_scroll_state(mut s, w)
+    assert scrollbar_layout(s).is_some()
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let layer = root.child("scroll_layer")
+    let l0 = w.rect_of(layer) ?? ui.Rect.zero()
+    assert l0.w == 420.0 && l0.h == 520.0
+    // The slow pill overlay must stay pass-through: the tab bar under it still routes.
+    w.input_with(mut s, .Activate { id: root.child("main").child("tabs").child("tab1") }, draw, test_on)
+    assert s.tab == .Nist
+    let content = root.child("main").child("content")
+    s.tab = .Generator
+    w.input_with(mut s, .Wheel { x: 210.0, y: 300.0, dy: 120.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    assert s.scroll_offset > 0.0
+    w.input_with(mut s, ui.Input.Resize { width: 560.0, height: 2200.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    assert w.scroll_range_of(content) is .Some(range) && range.most == 0.0
+    assert scrollbar_layout(s).is_none()
+}
+
+test "scrollbar pointer drag and click jump the content scroll view" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 420.0, 520.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert sync_scroll_state(mut s, w)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    let content = ui.key("root").child("main").child("content")
+    let most = s.scroll_most
+    assert most > 0.0
+    let .Some(bar0) = scrollbar_layout(s) else { assert false; return }
+    let hit_x = bar0.track_x + bar0.track_w * 0.5
+    let travel = ui.nonneg_f32(bar0.track_h - bar0.thumb_h)
+    assert travel > 0.0
+    let mid_y = bar0.track_y + bar0.thumb_h * 0.5 + travel * 0.5
+    let hit = ui.key("root").child("scroll_layer").child("scroll_hit_row").child("scroll_hit")
+    let hr = w.rect_of(hit) ?? ui.Rect.zero()
+    assert hr.w == SCROLLBAR_HIT_WIDTH && hr.h == bar0.track_h
+    assert hr.x <= hit_x && hit_x <= hr.x + hr.w
+
+    // Press halfway down the track: pending thumb moves immediately, then the
+    // post-draw apply scrolls the live view to the same offset.
+    w.input_with(mut s, .Down { x: hit_x, y: mid_y }, draw, test_on)
+    assert s.scroll_request >= 0.0
+    let .Some(bar_pending) = scrollbar_layout(s) else { assert false; return }
+    assert bar_pending.thumb_y > bar0.thumb_y
+    assert apply_scroll_request(mut s, mut w)
+    assert sync_scroll_state(mut s, w)
+    let half = w.scroll_of(content)
+    assert w.eph.scroll_at(content, w.now_ns).x > 0.0
+    assert std.f32.abs(half - most * 0.5) < 2.0
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    assert s.scroll_offset == half
+
+    // Dragging past the track bottom clamps to the end; release ends the drag.
+    w.input_with(mut s, .Move { x: hit_x, y: bar0.track_y + bar0.track_h + 40.0 }, draw, test_on)
+    assert apply_scroll_request(mut s, mut w)
+    let _ = sync_scroll_state(mut s, w)
+    assert w.scroll_of(content) == most
+    w.input_with(mut s, .Up { x: hit_x, y: bar0.track_y + bar0.track_h + 40.0 }, draw, test_on)
+    assert !w.is_dragging()
+
+    // Click at the top of the track jumps back to the start.
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    w.input_with(mut s, .Down { x: hit_x, y: bar0.track_y }, draw, test_on)
+    assert apply_scroll_request(mut s, mut w)
+    let _ = sync_scroll_state(mut s, w)
+    assert w.scroll_of(content) == 0.0
+    w.input_with(mut s, .Up { x: hit_x, y: bar0.track_y }, draw, test_on)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = sync_scroll_state(mut s, w)
+    let .Some(bar_top) = scrollbar_layout(s) else { assert false; return }
+    assert bar_top.thumb_y == 0.0
+    assert s.scroll_offset == 0.0
+}
+
+test "default window is wide desktop size with the original minimum" {
+    assert WINDOW_WIDTH == 1000.0
+    assert WINDOW_HEIGHT == 700.0
+    assert MIN_WINDOW_WIDTH == 420.0
+    assert MIN_WINDOW_HEIGHT == 520.0
+}
+
+test "wide viewport uses rail navigation, header language and direct content" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 1000.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let main = ui.key("root").child("main")
+    let content = main.child("content")
+    // Rail replaces the narrow top bar; content stays a direct child of main.
+    assert w.rect_of(content).is_some()
+    assert w.rect_of(main.child("tabs")).is_none()
+    let rail_tab = main.child("rail").child("tabs").child("tab1")
+    assert w.rect_of(rail_tab).is_some()
+    // The equal-size CYZER + GEN lockup stays on one line beside the app icon
+    // and the language toggle inside the wide rail header.
+    let header = main.child("rail").child("header")
+    let lockup = header.child("brand_lockup")
+    let cyzer = lockup.child("wordmark")
+    let gen = lockup.child("wordmark_suffix")
+    let lang = header.child("lang")
+    let c = w.rect_of(cyzer) ?? ui.Rect.zero()
+    let g = w.rect_of(gen) ?? ui.Rect.zero()
+    let l = w.rect_of(lockup) ?? ui.Rect.zero()
+    let lg = w.rect_of(lang) ?? ui.Rect.zero()
+    assert c.w > 0.0 && g.w > 0.0
+    assert c.y == g.y && c.h == g.h
+    assert c.x + c.w <= g.x
+    assert l.x + l.w <= lg.x
+    w.input_with(mut s, .Activate { id: rail_tab }, draw, test_on)
+    assert s.tab == .Nist
+    // Language toggle lives in the rail header on wide layouts.
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id: main.child("rail").child("header").child("lang") }, draw, test_on)
+    assert s.lang == .En
+    // Rail tabs still route through every screen.
+    for i in 0..4 {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Activate { id: main.child("rail").child("tabs").child("tab${i}") }, draw, test_on)
+    }
+    assert s.tab == .Settings
+}
+
+test "narrow viewport below the breakpoint keeps the top tabs layout" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 899.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let main = ui.key("root").child("main")
+    assert w.rect_of(main.child("tabs").child("tab1")).is_some()
+    assert w.rect_of(main.child("header").child("lang")).is_some()
+    assert w.rect_of(main.child("rail")).is_none()
+    w.input_with(mut s, .Activate { id: main.child("tabs").child("tab1") }, draw, test_on)
+    assert s.tab == .Nist
+}

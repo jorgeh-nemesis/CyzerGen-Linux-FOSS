@@ -1,0 +1,46 @@
+namespace app.ui.messages
+
+// Messages emitted by the UI views and handled by the app shell / controller.
+// Copy-only payloads so the enum is `Copy` and cheap to route every frame.
+
+@derive(Copy, Eq)
+pub enum Msg {
+    // Shell navigation.
+    SelectTab(app.Tab)
+    ToggleLanguage
+    DismissNotice
+    // Generator options (pure AppState edits).
+    SetMode(bool)
+    ApplyPreset(app.domain.options.Preset)
+    SetLength(u64)
+    SetWordCount(u64)
+    SetCharacterSet(app.CharacterSet, bool)
+    SetExcludeSimilar(bool)
+    SetCapitalize(bool)
+    SetUrlSafe(bool)
+    // Result card actions.
+    Generate
+    Regenerate
+    CopyCurrent
+    // History.
+    CopyRecent(u64)
+    RequestClearHistory
+    ConfirmClearHistory
+    CancelClearHistory
+    // Settings.
+    SetLanguage(app.Language)
+    SetAutoClearSeconds(u64)
+    TogglePinRequested(bool)
+    ChangePinRequested
+    // PIN pad shared by the lock screen and the setup/change/disable wizard.
+    PinDigit(u8)
+    PinBackspace
+    PinClear
+    PinContinue
+    PinAbort
+    // Live wiring.
+    Tick
+    LockNow
+    // Scrollbar pointer interaction: target vertical offset, or negative for no-op.
+    ScrollbarScroll(f32)
+}

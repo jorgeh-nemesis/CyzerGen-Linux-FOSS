@@ -1,0 +1,135 @@
+namespace app.domain.options
+
+
+// Presets and option bounds, ported from Android `GeneratorContract.kt`,
+// `GeneratorViewModel.applyPreset` and the slider ranges in `GeneratorOptions.kt`.
+
+@derive(Copy, Eq)
+pub enum Preset { NistStrong, Memorable, PinOnly, UrlSafe }
+
+/// Slider / stepper limits shown in the UI.
+pub const SLIDER_MIN_LENGTH: u64 = 8
+pub const SLIDER_MAX_LENGTH: u64 = 64
+pub const SLIDER_MIN_WORDS: u64 = 3
+pub const SLIDER_MAX_WORDS: u64 = 10
+
+/// Validation limits. Generated passwords may be as short as 6 (PIN preset) and
+/// passphrases as short as 3 words; upper bounds keep UI counters and buffers sane.
+pub const MIN_PASSWORD_LENGTH: u64 = 4
+pub const MAX_PASSWORD_LENGTH: u64 = 128
+pub const MIN_WORD_COUNT: u64 = 1
+pub const MAX_WORD_COUNT: u64 = 16
+
+/// History length kept in memory (Android `take(5)`).
+pub const HISTORY_LIMIT: u64 = 5
+
+/// Option snapshot. Field names follow the Android `GeneratorUiState` options.
+@derive(Copy, Eq)
+pub struct Options {
+    pub is_passphrase_mode: bool = false
+    pub lower: bool = true
+    pub upper: bool = true
+    pub digits: bool = true
+    pub symbols: bool = false
+    pub exclude_similar: bool = true
+    pub password_length: u64 = 16
+    pub word_count: u64 = 5
+    pub capitalize_words: bool = false
+    pub use_url_safe_symbols: bool = false
+}
+
+pub fn default_options() -> Options {
+    Options {}
+}
+
+pub fn enabled_character_set_count(o: Options) -> u64 {
+    let count: u64 = 0
+    if o.lower { count += 1 }
+    if o.upper { count += 1 }
+    if o.digits { count += 1 }
+    if o.symbols { count += 1 }
+    count
+}
+
+pub fn symbols_pool(o: Options) -> str {
+    if o.use_url_safe_symbols {
+        return app.domain.character_pools.URL_SAFE_SYMBOLS.clone()
+    }
+    app.domain.character_pools.SYMBOLS.clone()
+}
+
+pub fn effective_pool_size(o: Options) -> u64 {
+    app.domain.character_pools.pool_size(
+        o.lower,
+        o.upper,
+        o.digits,
+        o.symbols,
+        o.exclude_similar,
+        symbols_pool(o),
+    )
+}
+
+pub fn valid_password_length(n: u64) -> bool {
+    n >= MIN_PASSWORD_LENGTH && n <= MAX_PASSWORD_LENGTH
+}
+
+pub fn valid_word_count(n: u64) -> bool {
+    n >= MIN_WORD_COUNT && n <= MAX_WORD_COUNT
+}
+
+/// Clamps a password length into the valid range.
+pub fn clamp_password_length(n: u64) -> u64 {
+    std.num.clamp(n, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH)
+}
+
+/// Clamps a word count into the valid range.
+pub fn clamp_word_count(n: u64) -> u64 {
+    std.num.clamp(n, MIN_WORD_COUNT, MAX_WORD_COUNT)
+}
+
+/// Preset values, mirroring `GeneratorViewModel.applyPreset` exactly.
+/// Only the fields each preset touches are changed; the rest carry over from `current`.
+pub fn apply_preset(current: Options, preset: Preset) -> Options {
+    match preset {
+        .NistStrong => Options {
+            is_passphrase_mode: false
+            password_length: 24
+            lower: true
+            upper: true
+            digits: true
+            symbols: false
+            exclude_similar: false
+            use_url_safe_symbols: false
+            ..current
+        }
+        .Memorable => Options {
+            is_passphrase_mode: true
+            word_count: 5
+            capitalize_words: true
+            use_url_safe_symbols: false
+            ..current
+        }
+        .PinOnly => Options {
+            is_passphrase_mode: false
+            password_length: 6
+            lower: false
+            upper: false
+            digits: true
+            symbols: false
+            exclude_similar: false
+            use_url_safe_symbols: false
+            ..current
+        }
+        .UrlSafe => Options {
+            is_passphrase_mode: false
+            password_length: 16
+            lower: true
+            upper: true
+            digits: true
+            symbols: true
+            exclude_similar: true
+            use_url_safe_symbols: true
+            ..current
+        }
+    }
+}

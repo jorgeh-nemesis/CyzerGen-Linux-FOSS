@@ -1,0 +1,816 @@
+namespace app.ui.shell
+
+// App shell for Cyzer Gen: ambient backdrop, transparent Android-style top bar
+// (CyzerGen accent wordmark + language toggle), underlined 4-tab bar, per-tab
+// content routing, the global status line and the lock/wizard overlays.
+//
+// Pure view + message update: no I/O and no platform services here except the
+// font registration in `run`, which reads the bundled Inter / JetBrains Mono
+// faces before windows are created.
+
+/// Window title, initial size and minimum size shared with `main.blood`.
+/// The standard window is resizable; layout reads the live viewport via
+/// `View.width()`/`View.height()` so content reflows as the window changes.
+pub const WINDOW_TITLE: str = "Cyzer Gen"
+pub const WINDOW_WIDTH: f32 = 1000.0
+pub const WINDOW_HEIGHT: f32 = 700.0
+pub const MIN_WINDOW_WIDTH: f32 = 420.0
+pub const MIN_WINDOW_HEIGHT: f32 = 520.0
+pub const BRAND_MARK_SIZE: u64 = 96u64
+pub const BRAND_MARK_BYTES: u64 = 96u64 * 96u64 * 4u64
+
+/// Tab order in the navigation bar.
+pub const TABS: [app.Tab; 4] = [.Generator, .Nist, .History, .Settings]
+
+pub fn tab_key(tab: app.Tab) -> app.i18n.Key {
+    match tab {
+        .Generator => .TabGenerator,
+        .Nist => .TabNist,
+        .History => .TabHistory
+        .Settings => .TabSettings
+    }
+}
+
+/// Status-line copy for each transient notice. `Notice.None` shows nothing.
+pub fn notice_key(notice: app.Notice) -> Option<app.i18n.Key> {
+    match notice {
+        .None => .None
+        .Copied => .Some(.CopySuccess)
+        .ClipboardCleared => .Some(.ClearClipboard)
+        .HistoryCleared => .Some(.HistoryCleared)
+        .PinEnabled => .Some(.LblSecurityPolicies)
+        .PinDisabled => .Some(.LblSecurityPolicies)
+        .PinChanged => .Some(.BtnChangePin)
+        .WrongPin | .TokenIncorrect => .Some(.WizardErrorWrongPin)
+        .PinTooShort => .Some(.WizardErrorShort)
+        .PinMismatch => .Some(.WizardErrorMismatch)
+        .StorageUnavailable => .Some(.WizardErrorStorage)
+        .TokenLocked => .Some(.LockTooManyAttempts)
+    }
+}
+
+/// Applies a UI message to the pure app state.
+pub fn update(mut s: app.AppState, msg: app.ui.messages.Msg) {
+    match msg {
+        .SelectTab(tab) => s.select_tab(tab)
+        .ToggleLanguage => {
+            let next: app.Language = match s.lang {
+                .PtBr => .En
+                .En => .PtBr
+            }
+            s.set_language(next)
+        }
+        .DismissNotice => s.clear_notice()
+        .SetMode(passphrase) => s.set_mode(passphrase)
+        .ApplyPreset(preset) => s.apply_preset(preset)
+        .SetLength(n) => s.set_password_length(n)
+        .SetWordCount(n) => s.set_word_count(n)
+        .SetCharacterSet(set, enabled) => {
+            let _ = s.set_character_set(set, enabled)
+        }
+        .SetExcludeSimilar(enabled) => s.set_exclude_similar(enabled)
+        .SetCapitalize(enabled) => s.set_capitalize_words(enabled)
+        .SetUrlSafe(enabled) => {
+            let o = s.options
+            o.use_url_safe_symbols = enabled
+            s.set_options(o)
+        }
+        // Service-backed actions are executed by the controller in `on`.
+        .Generate | .Regenerate | .CopyCurrent => {}
+        .CopyRecent(_i) => {
+            // Clipboard copy of a history row is wired in `handle`.
+        }
+        .RequestClearHistory => s.request_clear_history()
+        .ConfirmClearHistory => s.confirm_clear_history()
+        .CancelClearHistory => s.cancel_clear_history()
+        .SetLanguage(lang) => s.set_language(lang)
+        .SetAutoClearSeconds(seconds) => s.set_auto_clear_seconds(seconds)
+        .TogglePinRequested(enabled) => {
+            if enabled {
+                app.ui.pin_wizard.open_setup(mut s)
+            } else if s.pin_enabled {
+                app.ui.pin_wizard.open_disable(mut s)
+            }
+        }
+        .ChangePinRequested => {
+            app.ui.pin_wizard.open_change(mut s)
+        }
+        .PinDigit(digit) => s.pin_append_digit(digit)
+        .PinBackspace => s.pin_backspace()
+        .PinClear => s.clear_pin_input()
+        .PinContinue => {}
+        .ScrollbarScroll(offset) => {
+            if std.f32.is_finite(offset) && offset >= 0.0 {
+                s.scroll_request = offset
+            }
+        }
+        .PinAbort => app.ui.pin_wizard.cancel(mut s)
+        .LockNow => {
+            if s.pin_enabled {
+                s.lock_session()
+            }
+        }
+        .Tick => {}
+    }
+}
+
+fn tab_index(tab: app.Tab) -> u64 {
+    for i in 0..TABS.len() {
+        if TABS[i] == tab {
+            return i
+        }
+    }
+    0
+}
+
+/// Header brand mark: the official Cyzer icon uploaded from bundled RGBA,
+/// with a quiet monogram fallback for headless tests or a missing asset.
+fn draw_brand_mark(p: app.ui.theme.Palette, logo: ui.ImageId, size: f32, mut v: ui.View<app.ui.messages.Msg>) {
+    if !logo.is_none() {
+        v.image("brand_mark", ui.Size { w: size, h: size }, logo)
+        return
+    }
+    let mark_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        border: .Some(p.accent_border)
+        border_w: 1.0
+        radius: 9.0
+    })
+    let letter = v.style(ui.Style {
+        color: .Some(p.accent)
+        font: ui.Font.sized(size * 0.6, app.ui.theme.FACE_INTER_BOLD)
+    })
+    v.col("brand_mark", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: mark_st }, |mut v| {
+        v.text("brand_glyph", "C", letter)
+    })
+}
+
+/// Clean brand header: official app icon, equal-size CYZER + Signal GEN lockup
+/// and a compact language toggle. No glass bar; the header sits directly on the canvas/rail.
+fn draw_header(s: app.AppState, p: app.ui.theme.Palette, logo: ui.ImageId, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let word = v.style(ui.Style {
+        color: .Some(p.text_primary)
+        font: app.ui.theme.font_brand()
+    })
+    let suffix = v.style(ui.Style {
+        color: .Some(p.accent)
+        font: app.ui.theme.font_brand_suffix()
+    })
+    let lang_label = match s.lang {
+        .PtBr => "PT-BR"
+        .En => "EN"
+    }
+    let lang_style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.surface_elevated)
+        color: .Some(p.text_secondary)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 4.0)
+        font: ui.Font.sized(11.0, app.ui.theme.FACE_INTER_SEMIBOLD)
+    })
+    let header_pad = if wide {
+        ui.Insets { left: 12.0, top: 20.0, right: 12.0, bottom: 2.0 }
+    } else {
+        ui.Insets { left: 2.0, top: 6.0, right: 2.0, bottom: 2.0 }
+    }
+    let header_st = v.style(ui.Style { pad: header_pad })
+    let gap = if wide { 6.0 } else { 10.0 }
+    let mark_size = if wide { 26.0 } else { 28.0 }
+    v.row("header", ui.Box { w: .Fill, align: .Center, gap, style: header_st }) { mut v =>
+        draw_brand_mark(p, logo, mark_size, mut v)
+        v.row("brand_lockup", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("wordmark", "CYZER", word)
+            v.text("wordmark_suffix", "GEN", suffix)
+        }
+        v.space()
+        v.button_styled("lang", lang_label, lang_style, .ToggleLanguage)
+    }
+}
+
+/// Narrow layout tab bar: flat neutral tabs with a 2pt Signal indicator under
+/// the active tab. Geometry stays identical to the original bar (560/800 tests).
+fn draw_tabs_narrow(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let active = tab_index(s.tab)
+    let tab_w = std.num.max<f32>((v.width() - app.ui.theme.SPACE_LG * 2.0) / 4.0, 0.0)
+    let compact = v.width() < 520.0
+    let tab_pad_x = if compact { app.ui.theme.SPACE_XS } else { app.ui.theme.SPACE_SM }
+    let tab_pt = if compact { 12.0 } else { 14.0 }
+    let active_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(p.text_primary)
+        border_w: 0.0
+        radius: 0.0
+        pad: ui.Insets.xy(tab_pad_x, app.ui.theme.SPACE_SM)
+        font: ui.Font.sized(tab_pt, app.ui.theme.FACE_INTER_SEMIBOLD)
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let idle_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.surface_elevated)
+        color: .Some(p.tab_idle)
+        border_w: 0.0
+        radius: app.ui.theme.RADIUS_SMALL
+        pad: ui.Insets.xy(tab_pad_x, app.ui.theme.SPACE_SM)
+        font: ui.Font.sized(tab_pt, app.ui.theme.FACE_INTER_REGULAR)
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    // Flat `tabs > tab0..tab3` so headless key paths stay stable.
+    v.row("tabs", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        for i in 0..TABS.len() {
+            let tab = TABS[i]
+            let label = app.i18n.text(s.lang, tab_key(tab))
+            let st = if i == active { active_st } else { idle_st }
+            v.button_box("tab${i}", label, .Fill, .Hug, st, .SelectTab(tab))
+        }
+    }
+    let track = v.style(ui.Style { bg: .Some(p.outline.with_alpha(0.65)) })
+    v.col("tab_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: track }, |mut _v| {})
+    let indicator = v.style(ui.Style {
+        bg: .Some(p.accent)
+        corners: .Capsule
+    })
+    let lead_w = tab_w * active.to_f32()
+    let ind_w = std.num.max<f32>(tab_w - 24.0, 0.0)
+    let ind_row = v.style(ui.Style { pad: ui.Insets { left: lead_w, top: 0.0, right: 0.0, bottom: 0.0 } })
+    v.row("tab_indicator_row", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: ind_row }, |mut v| {
+        v.decorative()
+        v.col("tab_indicator", ui.Box { w: .Fixed { pt: ind_w }, h: .Fixed { pt: 2.0 }, style: indicator }, |mut _v| {})
+    })
+}
+
+/// Wide layout navigation rail: vertical tabs with a quiet active surface and
+/// Signal text. Keys stay `tabs > tab0..tab3` for stable routing.
+fn draw_tabs_wide(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let active = tab_index(s.tab)
+    let active_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        hover_bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        border_w: 0.0
+        radius: app.ui.theme.RADIUS_SMALL
+        pad: ui.Insets.xy(14.0, 10.0)
+        font: ui.Font.sized(14.0, app.ui.theme.FACE_INTER_SEMIBOLD)
+        text_align: .Some(ui.TextAlign.Left)
+    })
+    let idle_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.surface_elevated)
+        color: .Some(p.tab_idle)
+        border_w: 0.0
+        radius: app.ui.theme.RADIUS_SMALL
+        pad: ui.Insets.xy(14.0, 10.0)
+        font: ui.Font.sized(14.0, app.ui.theme.FACE_INTER_REGULAR)
+        text_align: .Some(ui.TextAlign.Left)
+    })
+    let tabs_pad = v.style(ui.Style {
+        pad: ui.Insets { left: 18.0, top: 4.0, right: 18.0, bottom: 0.0 }
+    })
+    v.col("tabs", ui.Box { w: .Fill, gap: 4.0, style: tabs_pad }) { mut v =>
+        for i in 0..TABS.len() {
+            let tab = TABS[i]
+            let label = app.i18n.text(s.lang, tab_key(tab))
+            let st = if i == active { active_st } else { idle_st }
+            v.button_box("tab${i}", label, .Fill, .Hug, st, .SelectTab(tab))
+        }
+    }
+}
+
+/// Scrollbar geometry shared by the overlay painter and its regression tests.
+pub const SCROLLBAR_WIDTH: f32 = 6.0
+pub const SCROLLBAR_RIGHT_INSET: f32 = 12.0
+pub const SCROLLBAR_VERTICAL_INSET: f32 = 8.0
+pub const SCROLLBAR_MIN_THUMB: f32 = 28.0
+/// Grabbable width centred on the visual pill; outside it the overlay stays pass-through.
+pub const SCROLLBAR_HIT_WIDTH: f32 = 18.0
+
+pub struct ScrollbarLayout {
+    pub track_x: f32
+    pub track_y: f32
+    pub track_w: f32
+    pub track_h: f32
+    pub thumb_y: f32
+    pub thumb_h: f32
+}
+
+/// Computes the visible scroll pill from the snapped content viewport metrics.
+/// Returns `.None` when the active tab fits inside the live viewport.
+pub fn scrollbar_layout(s: app.AppState) -> Option<ScrollbarLayout> {
+    if s.scroll_most <= 0.5 || s.scroll_h <= 0.5 || s.scroll_w <= 0.5 {
+        return .None
+    }
+    let track_h = ui.nonneg_f32(s.scroll_h - SCROLLBAR_VERTICAL_INSET * 2.0)
+    if track_h <= 0.5 {
+        return .None
+    }
+    let total = s.scroll_h + s.scroll_most
+    let ratio = if total > 0.0 { s.scroll_h / total } else { 1.0 }
+    let raw_thumb = track_h * ratio
+    let thumb_h = std.num.min<f32>(std.num.max<f32>(raw_thumb, SCROLLBAR_MIN_THUMB), track_h)
+    let travel = ui.nonneg_f32(track_h - thumb_h)
+    // Use a pending drag target so the thumb lands on the pointer before the scene applies it.
+    let shown = if s.scroll_request >= 0.0 {
+        std.num.min<f32>(s.scroll_request, s.scroll_most)
+    } else {
+        s.scroll_offset
+    }
+    let progress = ui.clamp01(shown / s.scroll_most)
+    .Some(ScrollbarLayout {
+        track_x: s.scroll_x + s.scroll_w - SCROLLBAR_RIGHT_INSET
+        track_y: s.scroll_y + SCROLLBAR_VERTICAL_INSET
+        track_w: SCROLLBAR_WIDTH
+        track_h
+        thumb_y: travel * progress
+        thumb_h
+    })
+}
+
+/// Paints the frosted scroll pill over the content column and overlays a narrow
+/// hit zone that tracks pointer drags/clicks. Outside that zone the layer is
+/// pass-through so wheel, trackpad and controls underneath keep their routes.
+fn draw_scrollbar(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let .Some(g) = scrollbar_layout(s) else { return }
+    let vw = v.width()
+    let vh = v.height()
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("scroll_layer", ui.Box { w: .Fill, h: .Fill, style: layer_st }, |mut v| {
+        v.decorative()
+        let track_fill = p.surface_elevated
+        let track_border = p.outline
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(g.track_x, g.track_y, g.track_w, g.track_h)
+            fill: track_fill
+            radius: g.track_w * 0.5
+            border_w: 1.0
+            border_color: track_border
+        })
+        let thumb_fill = p.text_muted
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(g.track_x, g.track_y + g.thumb_y, g.track_w, g.thumb_h)
+            fill: thumb_fill
+            radius: g.track_w * 0.5
+            border_w: 0.75
+            border_color: p.surface_elevated
+        })
+        let hit_x = g.track_x + g.track_w * 0.5 - SCROLLBAR_HIT_WIDTH * 0.5
+        let hit_row_st = v.style(ui.Style {
+            pad: ui.Insets {
+                left: ui.nonneg_f32(hit_x)
+                top: g.track_y
+                right: ui.nonneg_f32(vw - (hit_x + SCROLLBAR_HIT_WIDTH))
+                bottom: ui.nonneg_f32(vh - (g.track_y + g.track_h))
+            }
+        })
+        v.row("scroll_hit_row", ui.Box { w: .Fill, h: .Fill, style: hit_row_st }, |mut v| {
+            let hit_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                hover_bg: .Some(ui.Color.clear())
+                pressed_bg: .Some(ui.Color.clear())
+                color: .Some(ui.Color.clear())
+                pad: ui.Insets.zero()
+            })
+            v.button_box("scroll_hit", "Scroll", .Fill, .Fill, hit_st, .ScrollbarScroll(-1.0))
+            v.describe_range(s.scroll_offset, 0.0, s.scroll_most, false, false)
+            let most = s.scroll_most
+            let thumb_h = g.thumb_h
+            let travel = ui.nonneg_f32(g.track_h - thumb_h)
+            v.on_drag(|ev: ui.DragEvent| -> Option<app.ui.messages.Msg> {
+                if ev.kind is .Cancel { return .None }
+                let frac = if travel > 0.0 {
+                    ui.clamp01((ev.y - ev.rect.y - thumb_h * 0.5) / travel)
+                } else {
+                    0.0
+                }
+                .Some(.ScrollbarScroll(frac * most))
+            })
+        })
+    })
+}
+
+/// Mirrors the scene's scroll offset and range into app state so `draw` can
+/// render the indicator. Returns `true` when geometry or offset changed.
+pub fn sync_scroll_state<Msg>(mut s: app.AppState, w: ui.Scene<Msg>) -> bool {
+    let content = ui.key("root").child("main").child("content")
+    let r = w.rect_of(content) ?? ui.Rect.zero()
+    let rng = w.scroll_range_of(content)
+    let most = match rng {
+        .Some(range) => range.most
+        .None => 0.0
+    }
+    let offset = w.scroll_of(content)
+    let changed = s.scroll_x != r.x || s.scroll_y != r.y
+        || s.scroll_w != r.w || s.scroll_h != r.h
+        || s.scroll_offset != offset || s.scroll_most != most
+    if changed {
+        s.scroll_x = r.x
+        s.scroll_y = r.y
+        s.scroll_w = r.w
+        s.scroll_h = r.h
+        s.scroll_offset = offset
+        s.scroll_most = most
+    }
+    changed
+}
+
+priv fn scroll_request_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    update(mut s, msg)
+    move cmds
+}
+
+/// Applies a pending scrollbar drag target to the live content scroll view by
+/// feeding the delta through the normal wheel route at the content centre.
+/// Returns `true` when a request was consumed.
+pub fn apply_scroll_request(mut s: app.AppState, mut w: ui.Scene<app.ui.messages.Msg>) -> bool {
+    if !(s.scroll_request >= 0.0) { return false }
+    let target = s.scroll_request
+    s.scroll_request = -1.0
+    if !std.f32.is_finite(target) { return false }
+    let delta = target - s.scroll_offset
+    if delta == 0.0 { return true }
+    let cx = s.scroll_x + s.scroll_w * 0.5
+    let cy = s.scroll_y + s.scroll_h * 0.5
+    w.input_with(mut s, ui.Input.Wheel { x: cx, y: cy, dy: delta }, draw, scroll_request_on)
+    true
+}
+
+/// Content area for the active tab. `content` stays a direct child of `main`
+/// in both layouts so scroll-state syncing works unchanged.
+fn draw_content(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let pad_insets = if wide {
+        ui.Insets { left: app.ui.theme.WIDE_CONTENT_PAD, top: 8.0, right: app.ui.theme.WIDE_CONTENT_PAD, bottom: 20.0 }
+    } else {
+        ui.Insets.xy(app.ui.theme.SPACE_LG, 0.0)
+    }
+    let pad = v.style(ui.Style {
+        pad: pad_insets
+        scroll_fade_top: 18u8
+    })
+    let page_gap = if wide { app.ui.theme.SPACE_LG } else { app.ui.theme.SPACE_MD }
+    v.scroll("content", ui.Box { h: .Fill, gap: app.ui.theme.SPACE_LG, style: pad }) { mut v =>
+        v.col("page", ui.Box { gap: page_gap }) { mut v =>
+            if wide {
+                match s.tab {
+                    .Generator => app.ui.generator_screen.draw_wide(s, p, mut v)
+                    .Nist => app.ui.nist_screen.draw_wide(s, p, mut v)
+                    .History => app.ui.history_screen.draw_wide(s, p, mut v)
+                    .Settings => app.ui.settings_screen.draw_wide(s, p, mut v)
+                }
+            } else {
+                match s.tab {
+                    .Generator => app.ui.generator_screen.draw(s, p, mut v)
+                    .Nist => app.ui.nist_screen.draw(s, p, mut v)
+                    .History => app.ui.history_screen.draw(s, p, mut v)
+                    .Settings => app.ui.settings_screen.draw(s, p, mut v)
+                }
+            }
+        }
+    }
+}
+
+fn draw_status(s: app.AppState, p: app.ui.theme.Palette, wide: bool, mut v: ui.View<app.ui.messages.Msg>) {
+    let st = v.style(ui.Style {
+        color: .Some(app.ui.theme.notice_color(p, s.notice))
+        font: app.ui.theme.font_body_small()
+    })
+    let text = match notice_key(s.notice) {
+        .Some(key) => app.i18n.text(s.lang, key)
+        .None => ""
+    }
+    let pad_insets = if wide {
+        ui.Insets { left: 18.0, top: 0.0, right: 18.0, bottom: 0.0 }
+    } else {
+        ui.Insets.xy(app.ui.theme.SPACE_LG, 0.0)
+    }
+    let pad = v.style(ui.Style { pad: pad_insets })
+    let container_h = if wide { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: 22.0 } }
+    v.col("status", ui.Box { w: .Fill, h: container_h, justify: .Center, style: pad }, |mut v| {
+        if s.notice != .None {
+            let row_st = v.style(ui.Style {
+                bg: .Some(p.surface_elevated)
+                border: .Some(p.outline)
+                border_w: 1.0
+                radius: app.ui.theme.RADIUS_MEDIUM
+                pad: ui.Insets.xy(app.ui.theme.SPACE_MD, app.ui.theme.SPACE_XS)
+            })
+            v.row("status_row", ui.Box { w: .Fill, align: .Center, gap: app.ui.theme.SPACE_SM, style: row_st }) { mut v =>
+                v.text("status_text", text, st)
+                v.space()
+                let dismiss = v.style(ui.Style {
+                    color: .Some(p.text_muted)
+                    font: app.ui.theme.font_label_small()
+                })
+                v.button_styled("status_dismiss", "×", dismiss, .DismissNotice)
+            }
+        }
+    })
+}
+
+/// Main draw function for headless tests and any host without an uploaded mark.
+pub fn draw(s: app.AppState, mut v: ui.View<app.ui.messages.Msg>) {
+    draw_with_brand(s, ui.ImageId.none(), mut v)
+}
+
+/// Main draw function with the runtime-uploaded Cyzer mark (or none for the
+/// vector fallback used by headless tests).
+pub fn draw_with_brand(s: app.AppState, logo: ui.ImageId, mut v: ui.View<app.ui.messages.Msg>) {
+    let p = app.ui.theme.dark()
+    let vw = v.width()
+    let vh = v.height()
+    let wide = vw >= app.ui.theme.WIDE_BREAKPOINT
+    let root = v.style(app.ui.theme.page_style(p))
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }, |mut v| {
+        app.ui.art.draw_ambient(mut v, "ambient_bg", p, vw, vh)
+        if wide {
+            let main_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                pad: ui.Insets.zero()
+            })
+            v.row("main", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: main_st }) { mut v =>
+                let rail_st = v.style(ui.Style {
+                    bg: .Some(p.rail)
+                    pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 14.0 }
+                })
+                v.col("rail", ui.Box { w: .Fixed { pt: app.ui.theme.RAIL_WIDTH - 1.0 }, h: .Fill, gap: 10.0, style: rail_st }) { mut v =>
+                    draw_header(s, p, logo, true, mut v)
+                    draw_tabs_wide(s, p, mut v)
+                    v.space()
+                    draw_status(s, p, true, mut v)
+                }
+                let div_st = v.style(ui.Style { bg: .Some(p.outline) })
+                v.col("rail_divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: div_st }, |mut _v| {})
+                draw_content(s, p, true, mut v)
+            }
+        } else {
+            let main_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                pad: ui.Insets.xy(app.ui.theme.SPACE_LG, app.ui.theme.SPACE_MD)
+            })
+            v.col("main", ui.Box { w: .Fill, h: .Fill, gap: app.ui.theme.SPACE_MD, style: main_st }) { mut v =>
+                draw_header(s, p, logo, false, mut v)
+                draw_tabs_narrow(s, p, mut v)
+                draw_content(s, p, false, mut v)
+                draw_status(s, p, false, mut v)
+            }
+        }
+        if !s.locked && !app.ui.pin_wizard.is_open(s) {
+            draw_scrollbar(s, p, mut v)
+        }
+        if s.locked {
+            app.ui.art.draw_lock_ambient(mut v, "lock_ambient", p, vw, vh)
+            app.ui.art.draw_lock_card_layer(mut v, p)
+            app.ui.lock_screen.draw(s, p, mut v)
+        } else if app.ui.pin_wizard.is_open(s) {
+            app.ui.art.draw_lock_ambient(mut v, "wizard_ambient", p, vw, vh)
+            app.ui.art.draw_lock_card_layer(mut v, p)
+            app.ui.pin_wizard.draw(s, p, mut v)
+        }
+    })
+}
+
+/// Message handler with service-backed actions: pure edits go through
+/// `update`, while generation, clipboard, PIN verification and auto-clear use
+/// the platform services provided at the program root.
+pub fn handle(mut s: app.AppState, move msg: app.ui.messages.Msg) needs { app.domain.password_generator.RandomSource, app.platform.crypto_ffi.Sodium, std.sys.Clock, ui.WindowHost } {
+    match msg {
+        .Generate | .Regenerate => {
+            let _ = app.ui.controller.generate_current(mut s)
+        }
+        .CopyCurrent => {
+            let text = s.generated_password.clone()
+            if app.ui.controller.copy_text_live(mut s, text, app.ui.controller.now_ms()) {
+                s.show_notice(.Copied)
+            }
+        }
+        .CopyRecent(index) => {
+            if index < s.history.len() {
+                let text = s.history[index].clone()
+                if app.ui.controller.copy_text_live(mut s, text, app.ui.controller.now_ms()) {
+                    s.show_notice(.Copied)
+                }
+            }
+        }
+        .PinContinue => {
+            let clock = app.ui.pin_controller.clock_now()
+            app.ui.pin_controller.continue_flow(mut s, clock)
+        }
+        .Tick => {
+            app.ui.controller.tick_clipboard_live(mut s, app.ui.controller.now_ms())
+        }
+        .LockNow => {
+            app.ui.controller.clear_clipboard_live(mut s)
+            update(mut s, msg)
+        }
+        _ => update(mut s, msg)
+    }
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+fn first_font_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let env_dir = std.sys.Env.var_non_empty("CYZER_GEN_FONT_DIR")
+    if env_dir is .Some(dir) && path_exists(dir) {
+        return .Some(dir)
+    }
+    if path_exists("app/assets/fonts") {
+        return .Some("app/assets/fonts")
+    }
+    if path_exists("assets/fonts") {
+        return .Some("assets/fonts")
+    }
+    .None
+}
+
+fn first_brand_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let env_dir = std.sys.Env.var_non_empty("CYZER_GEN_BRAND_DIR")
+    if env_dir is .Some(dir) && path_exists(dir) {
+        return .Some(dir)
+    }
+    if path_exists("app/assets/brand") {
+        return .Some("app/assets/brand")
+    }
+    if path_exists("assets/brand") {
+        return .Some("assets/brand")
+    }
+    .None
+}
+
+/// Loads the 96×96 straight-alpha RGBA Cyzer Gen app icon into memory for upload.
+/// Returns an empty vector when the asset is missing so the header falls back
+/// to the monogram glyph.
+fn load_brand_pixels() -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
+    let px = Vec.new<u8>()
+    let dir = first_brand_dir()
+    if dir is .Some(d) {
+        let path = std.path.join(d, "cyzer-gen-icon.rgba")
+        let raw = try {
+            std.sys.Fs.read_regular_bounded(path, 1_000_000u64)?
+        } catch {
+            _ => return px
+        }
+        for b in raw.view_of() {
+            px.push(b)
+        }
+    }
+    px
+}
+
+/// Registers Inter (16..19) and JetBrains Mono (20..23) on the runner. Each
+/// slot prefers a bundled TTF under `CYZER_GEN_FONT_DIR` / local assets and
+/// falls back to the family name so a host without the vendored files still
+/// renders through fontconfig.
+fn register_fonts(mut r: ui.app.Runner<ui.app.Main, app.ui.messages.Msg>) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let dir = first_font_dir()
+    let files: [str; 8] = [
+        "inter_regular.ttf", "inter_medium.ttf", "inter_semibold.ttf", "inter_bold.ttf",
+        "jetbrains_mono_regular.ttf", "jetbrains_mono_medium.ttf",
+        "jetbrains_mono_semibold.ttf", "jetbrains_mono_bold.ttf",
+    ]
+    let families: [str; 8] = [
+        "Inter", "Inter", "Inter", "Inter",
+        "JetBrains Mono", "JetBrains Mono", "JetBrains Mono", "JetBrains Mono",
+    ]
+    for i in 0..8 {
+        let face = 16u8 + i.to_u8()
+        let fam = families[i]
+        let spec = fam.clone()
+        if dir is .Some(d) {
+            let candidate = std.path.join(d, files[i])
+            if path_exists(candidate) {
+                spec = candidate
+            }
+        }
+        r.font(face, spec, i.to_u8() % 4u8)
+    }
+}
+
+/// Entry point for the desktop window.
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Env, app.platform.keyring.Keyring, app.platform.crypto_ffi.Sodium } {
+    provide { app.domain.password_generator.RandomSource.Os } {
+        let r = ui.app.Runner.open<ui.app.Main, app.ui.messages.Msg>()
+        defer r.close()
+        register_fonts(mut r)
+        let s = app.initial()
+        let brand_px = load_brand_pixels()
+
+        // Persistent store: key from Secret Service, encrypted JSON on disk.
+        // Without a keyring the app stays usable in volatile mode.
+        let key: Vec<u8> = match app.platform.keyring.get_or_create() {
+            .Key(k) => k,
+            .Unavailable => Vec.new<u8>(),
+        }
+        let persist = key.len() == app.platform.crypto_ffi.KEY_BYTES
+        let store_path = if persist { app.platform.secure_store.default_path() } else { "" }
+        if persist {
+            match app.ui.storage_controller.load_state(store_path, key.view_of()) {
+                .Ok(doc) => app.ui.storage_controller.apply_doc(mut s, doc)
+                .Corrupt => {
+                    let _ = app.platform.secure_store.quarantine(store_path)
+                    s.show_notice(.StorageUnavailable)
+                }
+                .AuthFailed => {
+                    let _ = app.platform.secure_store.quarantine(store_path)
+                    s.show_notice(.StorageUnavailable)
+                }
+                .UnsupportedVersion => {
+                    let _ = app.platform.secure_store.quarantine(store_path)
+                    s.show_notice(.StorageUnavailable)
+                }
+                .Missing => {}
+            }
+        } else {
+            s.show_notice(.StorageUnavailable)
+        }
+        let last_json = std.json.encode(app.ui.storage_controller.doc_from_state(s))
+        let opened = false
+        let clean = true
+        defer { if !clean { r.abort_turn() } }
+        while !r.should_exit() {
+            clean = false
+            r.sh.clear()
+            r.sh.window_with(ui.app.MAIN, WINDOW_TITLE, ui.app.WindowSpec {
+                kind: .Standard {
+                    initial_size: ui.Size { w: WINDOW_WIDTH, h: WINDOW_HEIGHT }
+                    min: .Some(ui.Size { w: MIN_WINDOW_WIDTH, h: MIN_WINDOW_HEIGHT })
+                }
+            })
+            r.sh.every("clipboard_tick", std.time.millis(500), .Tick)
+            r.reconcile_windows()
+            let logo_id = ui.ImageId.none()
+            if !opened {
+                if !r.is_open(ui.app.MAIN) {
+                    clean = true
+                    return 2u8
+                }
+                opened = true
+            }
+            let pump = r.begin_pre_shell()
+            loop {
+                match move pump {
+                    .Done => {
+                        if r.is_post_route() {
+                            break
+                        }
+                        if r.check_quit_after_step() {
+                            clean = true
+                            return 0u8
+                        }
+                        let qp = r.maybe_queue_quit()
+                        if !(qp is .Done) {
+                            pump = move qp
+                            continue
+                        }
+                        r.reconcile_wakes()
+                        r.begin_post_route()
+                        pump = r.poll_and_begin_route()
+                    }
+                    .Draw { slot } => {
+                        let leased = r.take_slot(slot)
+                        if move leased is .Some(lw) {
+                            defer r.restore_slot(slot, move lw)
+                            if logo_id.is_none() && brand_px.len() == BRAND_MARK_BYTES {
+                                logo_id = lw.sh.upload_image(brand_px.view_of(), BRAND_MARK_SIZE, BRAND_MARK_SIZE)
+                            }
+                            draw_with_brand(s, logo_id, mut lw.session.scene.draft)
+                        }
+                        pump = r.after_draw()
+                        let measured = r.take_slot(slot)
+                        if move measured is .Some(lw2) {
+                            defer r.restore_slot(slot, move lw2)
+                            let applied = apply_scroll_request(mut s, mut lw2.session.scene)
+                            if sync_scroll_state(mut s, lw2.session.scene) || applied {
+                                lw2.session.invalidate()
+                            }
+                        }
+                    }
+                    .On { slot, msg } => {
+                        s.clipboard_host = r.window_handle(ui.app.MAIN)
+                        let sink = r.begin_on_any(slot)
+                        handle(mut s, move msg)
+                        let changed_json = std.json.encode(app.ui.storage_controller.doc_from_state(s))
+                        if persist && changed_json != last_json {
+                            if app.ui.storage_controller.save_state(store_path, key.view_of(), s) {
+                                last_json = changed_json
+                            } else {
+                                s.show_notice(.StorageUnavailable)
+                            }
+                        }
+                        pump = r.end_on_any(slot, move sink)
+                    }
+                    .ShellChange { .. } => {
+                        pump = .Done
+                    }
+                }
+            }
+            clean = true
+        }
+        0u8
+    }
+}

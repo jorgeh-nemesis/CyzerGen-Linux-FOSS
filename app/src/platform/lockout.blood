@@ -1,0 +1,98 @@
+namespace app.platform.lockout
+
+// Persisted exponential backoff for PIN attempts, ported one-to-one from
+// Android `data/LockoutPolicy.kt` (Cyzer Gen 1.4.0).
+//
+// A PIN may be wrong ATTEMPTS_BEFORE_LOCKOUT - 1 times for free; the 5th
+// failure starts a 30 s lockout, and every further failure doubles it up to
+// 30 min. State lives in the persisted LockoutStore, so restarting the app does
+// not reset the counter. Within the same boot the deadline is measured on the
+// monotonic clock (moving the wall clock cannot shorten the wait); across a
+// reboot it falls back to the wall clock. A clock rollback can never extend
+// the wait beyond MAX_DELAY_MS.
+
+pub const ATTEMPTS_BEFORE_LOCKOUT: u64 = 5
+pub const BASE_DELAY_MS: u64 = 30_000
+pub const MAX_DELAY_MS: u64 = 30 * 60_000
+
+// Persisted lockout fields (mirrors Android LockoutStore).
+pub struct LockoutStore {
+    pub failed_attempts: u64 = 0
+    pub wall_deadline_ms: u64 = 0
+    pub elapsed_deadline_ms: u64 = 0
+    pub boot_count: u64 = 0
+}
+
+// One reading of the injected time source (mirrors Android LockoutClock).
+pub struct ClockRead {
+    pub wall_ms: u64 = 0
+    pub elapsed_ms: u64 = 0
+    /// Boot identifier; 0 means the platform does not report one.
+    pub boot_count: u64 = 0
+}
+
+pub fn delay_for_attempts(attempts: u64) -> u64 {
+    if attempts < ATTEMPTS_BEFORE_LOCKOUT {
+        return 0
+    }
+    let exp = attempts - ATTEMPTS_BEFORE_LOCKOUT
+    if exp > 10 {
+        exp = 10
+    }
+    let raw = BASE_DELAY_MS << exp
+    if raw > MAX_DELAY_MS {
+        return MAX_DELAY_MS
+    }
+    raw
+}
+
+pub fn remaining_millis(s: LockoutStore, c: ClockRead) -> u64 {
+    if s.failed_attempts < ATTEMPTS_BEFORE_LOCKOUT {
+        return 0
+    }
+    let same_boot = s.boot_count != 0 && s.boot_count == c.boot_count
+    let deadline = if same_boot { s.elapsed_deadline_ms } else { s.wall_deadline_ms }
+    let now = if same_boot { c.elapsed_ms } else { c.wall_ms }
+    if deadline <= now {
+        return 0
+    }
+    let remaining = deadline - now
+    if remaining > MAX_DELAY_MS {
+        return MAX_DELAY_MS
+    }
+    remaining
+}
+
+pub fn is_locked_out(s: LockoutStore, c: ClockRead) -> bool {
+    remaining_millis(s, c) > 0
+}
+
+// Records a wrong PIN and returns the lockout it triggered in milliseconds
+// (0 when still below the threshold).
+pub fn record_failure(mut s: LockoutStore, c: ClockRead) -> u64 {
+    s.failed_attempts += 1
+    let delay = delay_for_attempts(s.failed_attempts)
+    if delay > 0 {
+        s.wall_deadline_ms = c.wall_ms + delay
+        s.elapsed_deadline_ms = c.elapsed_ms + delay
+        s.boot_count = c.boot_count
+    }
+    delay
+}
+
+// Not part of the original behavior, kept for callers that want saturating
+// arithmetic; the policy itself only adds bounded delays.
+pub fn add_saturating(a: u64, b: u64) -> u64 {
+    if a > std.u64.MAX - b {
+        std.u64.MAX
+    } else {
+        a + b
+    }
+}
+
+pub fn record_success(mut s: LockoutStore) {
+    s.failed_attempts = 0
+    s.wall_deadline_ms = 0
+    s.elapsed_deadline_ms = 0
+    s.boot_count = 0
+}

@@ -1,0 +1,55 @@
+namespace app.i18n
+
+test "every key exists and is non-empty in both catalogs" {
+    let keys = all_keys()
+    assert keys.len() == KEY_COUNT
+    assert KEY_COUNT == 94
+    for k in keys {
+        assert text(.PtBr, k).len() > 0
+        assert text(.En, k).len() > 0
+        assert key_name(k).len() > 0
+    }
+}
+
+test "key names are unique" {
+    let sorted = Vec.with_capacity<str>(KEY_COUNT)
+    for k in all_keys() {
+        sorted.push(key_name(k).clone())
+    }
+    sorted.sort()
+    for i in 1..sorted.len() {
+        assert sorted[i] != sorted[i - 1]
+    }
+}
+
+test "PT-BR and English samples match Android" {
+    assert text(.PtBr, .AppName) == "Cyzer Gen"
+    assert text(.PtBr, .TabGenerator) == "Gerador"
+    assert text(.PtBr, .TabNist) == "Diretrizes NIST"
+    assert text(.En, .TabGenerator) == "Generator"
+    assert text(.En, .TabNist) == "NIST Guidelines"
+    assert text(.PtBr, .BtnGenerate) == "GERAR"
+    assert text(.En, .BtnGenerate) == "GENERATE"
+    assert text(.PtBr, .Copied) == "COPIADO"
+    assert text(.En, .ModePassphrase) == "Passphrase"
+    assert text(.PtBr, .ModePassphrase) == "Frase-senha"
+    assert text(.En, .PresetNistStrong) == "NIST Strong"
+    assert text(.PtBr, .PresetNistStrong) == "NIST Forte"
+    assert text(.En, .StrengthVeryStrong) == "Very Strong"
+    assert text(.PtBr, .StrengthVeryStrong) == "Muito Forte"
+    assert text(.En, .NistTitle1) == "Length Over Complexity"
+    assert text(.PtBr, .NistTitle1) == "Comprimento supera complexidade"
+}
+
+test "accented characters survive verbatim" {
+    assert text(.PtBr, .BtnClearHistory) == "LIMPAR HISTÓRICO"
+    assert text(.PtBr, .LockProcessing) == "Validando assinaturas de segurança…"
+    assert text(.PtBr, .LblBiometricSubtitle).contains("impressão")
+    assert text(.PtBr, .NistBody3).contains("Ataques automatizados")
+}
+
+test "default app language is PT-BR" {
+    let s = app.initial()
+    assert s.lang == .PtBr
+    assert text(s.lang, .TabGenerator) == "Gerador"
+}

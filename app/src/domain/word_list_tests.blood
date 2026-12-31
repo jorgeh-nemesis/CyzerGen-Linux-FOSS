@@ -1,0 +1,42 @@
+namespace app.domain.word_list
+
+test "list has 2053 words" {
+    assert WORD_COUNT == 2053
+    assert WORDS.len() == 2053
+    assert WORDS.len() == WORD_COUNT
+}
+
+test "all words are lowercase ascii letters" {
+    for w in WORDS {
+        assert w.len() > 0
+        let i: u64 = 0
+        while i < w.len() {
+            let b = w.byte(i)
+            assert b >= 97 && b <= 122
+            i += 1
+        }
+    }
+}
+
+test "sample entries match Android order" {
+    assert WORDS[0] == "abandon"
+    assert WORDS[1] == "ability"
+    assert WORDS[2] == "able"
+    assert WORDS[2052] == "zoo"
+    assert word_at(6) == "absorb"
+    assert word_at(500) == "dinosaur"
+    assert word_at(1000) == "language"
+}
+
+test "words are unique" {
+    let sorted = Vec.with_capacity<str>(2053)
+    for w in WORDS {
+        sorted.push(w.clone())
+    }
+    sorted.sort()
+    let i: u64 = 1
+    while i < sorted.len() {
+        assert sorted[i] != sorted[i - 1]
+        i += 1
+    }
+}

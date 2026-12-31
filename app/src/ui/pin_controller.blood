@@ -1,0 +1,134 @@
+namespace app.ui.pin_controller
+
+// PIN verification and Argon2id creation. Kept outside the pure view modules
+// because `platform.pin_vault` needs libsodium and the lockout policy needs the
+// system clock. The shell calls `continue_flow` on `.PinContinue`.
+
+pub fn clock_now() -> app.platform.lockout.ClockRead needs { std.sys.Clock } {
+    app.platform.lockout.ClockRead {
+        wall_ms: (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+        elapsed_ms: (std.sys.Clock.now() / 1_000_000)
+        boot_count: 0
+    }
+}
+
+fn too_short_or_invalid(pin: str) -> bool {
+    !app.platform.pin_vault.pin_is_valid(pin)
+}
+
+fn verify(mut s: app.AppState, clock: app.platform.lockout.ClockRead) -> bool needs { app.platform.crypto_ffi.Sodium } {
+    let remaining = app.platform.lockout.remaining_millis(s.lockout, clock)
+    if remaining > 0 {
+        s.set_lockout_remaining(remaining)
+        s.pin_error = .WrongPin
+        s.pin_input = ""
+        return false
+    }
+    match app.platform.pin_vault.verify_pin(s.pin_input, s.pin_record) {
+        .Ok => {
+            app.platform.lockout.record_success(mut s.lockout)
+            s.set_lockout_remaining(0)
+            s.pin_input = ""
+            s.pin_error = .None
+            true
+        }
+        .Wrong | .Malformed => {
+            let _delay = app.platform.lockout.record_failure(mut s.lockout, clock)
+            let rem = app.platform.lockout.remaining_millis(s.lockout, clock)
+            s.set_lockout_remaining(rem)
+            s.pin_error = .WrongPin
+            s.pin_input = ""
+            false
+        }
+    }
+}
+
+fn store_new_pin(mut s: app.AppState, pin: str) -> bool needs { app.platform.crypto_ffi.Sodium } {
+    let rec = try {
+        app.platform.pin_vault.create_pin(pin)?
+    } catch {
+        _ => {
+            s.pin_error = .Storage
+            s.pin_input = ""
+            return false
+        }
+    }
+    s.pin_record = rec
+    app.platform.lockout.record_success(mut s.lockout)
+    s.set_lockout_remaining(0)
+    s.pin_input = ""
+    s.pin_first = ""
+    s.pin_error = .None
+    true
+}
+
+/// Handles `.PinContinue` for both the lock screen and the PIN wizard.
+pub fn continue_flow(mut s: app.AppState, clock: app.platform.lockout.ClockRead) needs { app.platform.crypto_ffi.Sodium } {
+    if s.pin_input.len() < app.platform.pin_vault.MIN_PIN_LEN {
+        if s.locked {
+            s.pin_error = .Short
+        } else {
+            s.pin_error = .Short
+        }
+        return
+    }
+    if s.locked {
+        if verify(mut s, clock) {
+            s.unlock_session(true)
+        }
+        return
+    }
+    match s.pin_step {
+        .None => {}
+        .SetupCreate | .ChangeCreate => {
+            if too_short_or_invalid(s.pin_input) {
+                if s.pin_input.len() < app.platform.pin_vault.MIN_PIN_LEN {
+                    s.pin_error = .Short
+                } else {
+                    s.pin_error = .Mismatch
+                }
+                return
+            }
+            s.pin_first = s.pin_input.clone()
+            s.pin_input = ""
+            s.pin_error = .None
+            s.pin_step = if s.pin_step == .SetupCreate { .SetupConfirm } else { .ChangeConfirm }
+        }
+        .SetupConfirm | .ChangeConfirm => {
+            if s.pin_input != s.pin_first {
+                s.pin_error = .Mismatch
+                s.pin_input = ""
+                return
+            }
+            let was_change = s.pin_step == .ChangeConfirm
+            let pin = s.pin_first.clone()
+            if store_new_pin(mut s, pin) {
+                s.pin_step = .None
+                if was_change {
+                    s.pin_enabled = true
+                    s.show_notice(.PinChanged)
+                } else {
+                    s.enable_pin()
+                }
+            }
+        }
+        .ChangeVerify | .DisableVerify => {
+            if verify(mut s, clock) {
+                if s.pin_step == .ChangeVerify {
+                    s.pin_step = .ChangeCreate
+                    s.pin_first = ""
+                    s.pin_error = .None
+                } else {
+                    let pin = s.pin_first.clone()
+                    s.pin_step = .None
+                    s.pin_first = ""
+                    s.pin_input = ""
+                    s.pin_error = .None
+                    let _ = pin
+                    s.pin_record = ""
+                    s.disable_pin()
+                }
+            }
+        }
+    }
+}

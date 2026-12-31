@@ -1,0 +1,202 @@
+namespace app.domain.parity_tests
+
+// Android-derived parity vectors (fixtures/domain_vectors.json). Run from the
+// project root (`blood test` or `scripts/check.sh`).
+
+@derive(std.Json)
+struct PoolCase {
+    lower: bool,
+    upper: bool,
+    digits: bool,
+    symbols: bool,
+    exclude_similar: bool,
+    symbols_pool: str,
+    size: u64,
+    pool: str,
+}
+
+@derive(std.Json)
+struct EntropyCase {
+    length: u64,
+    char_set_size: u64,
+    bits: f64,
+    strength: str,
+}
+
+@derive(std.Json)
+struct ThresholdCase {
+    entropy: f64,
+    strength: str,
+}
+
+@derive(std.Json)
+struct PassphraseCase {
+    word_count: u64,
+    bits: f64,
+    strength: str,
+}
+
+@derive(std.Json)
+struct PresetVector {
+    is_passphrase_mode: bool,
+    password_length: u64,
+    lower: bool,
+    upper: bool,
+    digits: bool,
+    symbols: bool,
+    exclude_similar: bool,
+    use_url_safe_symbols: bool,
+    word_count: Option<u64>,
+    capitalize_words: Option<bool>,
+}
+
+@derive(std.Json)
+struct Presets {
+    NIST_STRONG: PresetVector,
+    MEMORABLE: PresetVector,
+    PIN_ONLY: PresetVector,
+    URL_SAFE: PresetVector,
+}
+
+@derive(std.Json)
+struct WordListVector {
+    count: u64,
+    first: str,
+    last: str,
+    sample: Vec<str>,
+}
+
+@derive(std.Json)
+struct DelayCase {
+    attempts: u64,
+    delay_ms: u64,
+}
+
+@derive(std.Json)
+struct LockoutVector {
+    attempts_before_lockout: u64,
+    base_delay_ms: u64,
+    max_delay_ms: u64,
+    delays: Vec<DelayCase>,
+}
+
+@derive(std.Json)
+struct Fixture {
+    source: str,
+    generator: str,
+    pool_cases: Vec<PoolCase>,
+    entropy_cases: Vec<EntropyCase>,
+    strength_thresholds: Vec<ThresholdCase>,
+    passphrase_cases: Vec<PassphraseCase>,
+    presets: Presets,
+    word_list: WordListVector,
+    lockout: LockoutVector,
+}
+
+fn strength_name(s: app.domain.entropy.Strength) -> str {
+    match s {
+        .Weak => "WEAK",
+        .Fair => "FAIR",
+        .Strong => "STRONG",
+        .VeryStrong => "VERY_STRONG",
+    }
+}
+
+fn repeat_a(n: u64) -> str {
+    let out: str = ""
+    for _i in 0..n {
+        out.push("a")
+    }
+    out
+}
+
+fn close(a: f64, b: f64, eps: f64) -> bool {
+    let d = a - b
+    (if d < 0.0 { -d } else { d }) < eps
+}
+
+fn load_fixture() -> Fixture needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text("fixtures/domain_vectors.json")?
+    std.json.decode<Fixture>(text)?
+}
+
+fn check_preset(label: str, got: app.domain.options.Options, want: PresetVector) {
+    assert got.is_passphrase_mode == want.is_passphrase_mode
+    assert got.password_length == want.password_length
+    assert got.lower == want.lower
+    assert got.upper == want.upper
+    assert got.digits == want.digits
+    assert got.symbols == want.symbols
+    assert got.exclude_similar == want.exclude_similar
+    assert got.use_url_safe_symbols == want.use_url_safe_symbols
+    if want.word_count is .Some(n) {
+        assert got.word_count == n
+    }
+    if want.capitalize_words is .Some(c) {
+        assert got.capitalize_words == c
+    }
+    let _ = label
+}
+
+test "pool and string vectors match Android" {
+    provide { std.sys.Host } {
+        let f = load_fixture()?
+        assert f.source.contains("Cyzer Gen")
+        assert f.pool_cases.len() == 64
+        for c in f.pool_cases {
+            let sym = if c.symbols_pool == "url_safe_symbols" {
+                app.domain.character_pools.URL_SAFE_SYMBOLS
+            } else {
+                app.domain.character_pools.SYMBOLS
+            }
+            let got_pool = app.domain.character_pools.pool_string(c.lower, c.upper, c.digits, c.symbols, c.exclude_similar, sym)
+            let got_size = app.domain.character_pools.pool_size(c.lower, c.upper, c.digits, c.symbols, c.exclude_similar, sym)
+            assert got_size == c.size
+            assert got_pool == c.pool
+        }
+    }
+}
+
+test "entropy vectors match Android" {
+    provide { std.sys.Host } {
+        let f = load_fixture()?
+        for c in f.entropy_cases {
+            let pw = repeat_a(c.length)
+            let bits = app.domain.entropy.calculate_bits(pw, c.char_set_size)
+            assert close(bits, c.bits, 0.000001)
+            assert strength_name(app.domain.entropy.get_strength(bits)) == c.strength
+        }
+        for c in f.strength_thresholds {
+            assert strength_name(app.domain.entropy.get_strength(c.entropy)) == c.strength
+        }
+        for c in f.passphrase_cases {
+            let bits = app.domain.entropy.passphrase_bits(2053, c.word_count)
+            assert close(bits, c.bits, 0.000001)
+            assert strength_name(app.domain.entropy.get_strength(bits)) == c.strength
+        }
+    }
+}
+
+test "preset vectors match Android" {
+    provide { std.sys.Host } {
+        let f = load_fixture()?
+        let base = app.domain.options.Options {}
+        check_preset("NIST_STRONG", app.domain.options.apply_preset(base, .NistStrong), f.presets.NIST_STRONG)
+        check_preset("MEMORABLE", app.domain.options.apply_preset(base, .Memorable), f.presets.MEMORABLE)
+        check_preset("PIN_ONLY", app.domain.options.apply_preset(base, .PinOnly), f.presets.PIN_ONLY)
+        check_preset("URL_SAFE", app.domain.options.apply_preset(base, .UrlSafe), f.presets.URL_SAFE)
+    }
+}
+
+test "word list vector matches Android" {
+    provide { std.sys.Host } {
+        let f = load_fixture()?
+        assert app.domain.word_list.WORD_COUNT == f.word_list.count
+        assert app.domain.word_list.WORDS[0] == f.word_list.first
+        assert app.domain.word_list.WORDS[2052] == f.word_list.last
+        let sample_indices: [u64; 7] = [0, 1, 2, 6, 500, 1000, 2052]
+        for i in 0..7 {
+            assert app.domain.word_list.WORDS[sample_indices[i]] == f.word_list.sample[i]
+        }
+    }
+}

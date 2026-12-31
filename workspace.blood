@@ -1,0 +1,6 @@
+/// Cyzer Gen for Linux — Blood workspace.
+/// Pins the compiler so local runs and CI use the same toolchain (see toolchain/VERSION).
+Workspace {
+    members: ["app", "vendor/ui", "vendor/ui.app", "vendor/ui_authority", "vendor/ui_doc", "vendor/ui_handoff", "vendor/ui_render_plan", "vendor/ui_tokens"]
+    toolchain: "0.0.27"
+}

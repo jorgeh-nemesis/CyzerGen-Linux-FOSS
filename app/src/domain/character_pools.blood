@@ -1,0 +1,74 @@
+namespace app.domain.character_pools
+
+// Shared character pools and pool-size math, ported from Android
+// `domain/CharacterPools.kt`. All pools are ASCII, so byte indexing is exact.
+pub const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
+pub const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+pub const DIGITS: str = "0123456789"
+pub const SYMBOLS: str = "!@#$%^&*()_+-=[]{}|;:,.<>?"
+pub const URL_SAFE_SYMBOLS: str = "-._~"
+
+/// Characters removed when "exclude similar" is on: i l 1 L o 0 O.
+pub const SIMILAR: str = "il1Lo0O"
+
+/// Byte values of SIMILAR, as a sorted-looking explicit list (all ASCII).
+pub fn is_similar_byte(b: u8) -> bool {
+    b == 105 || b == 108 || b == 49 || b == 76 || b == 111 || b == 48 || b == 79
+}
+
+pub fn clean_class_pool(raw: str, exclude_similar: bool) -> str {
+    if !exclude_similar {
+        return raw.clone()
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if !is_similar_byte(b) {
+            // Each kept byte is one ASCII char, so its one-byte slice is valid UTF-8.
+            let piece: str = ""
+            piece.push(raw[i..i + 1])
+            out.push(piece)
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn pool_string(
+    use_lower: bool,
+    use_upper: bool,
+    use_digits: bool,
+    use_symbols: bool,
+    exclude_similar: bool,
+    symbols_pool: str = SYMBOLS,
+) -> str {
+    let pool: str = ""
+    if use_lower {
+        pool.push(LOWER)
+    }
+    if use_upper {
+        pool.push(UPPER)
+    }
+    if use_digits {
+        pool.push(DIGITS)
+    }
+    if use_symbols {
+        pool.push(symbols_pool)
+    }
+    if exclude_similar {
+        return clean_class_pool(pool, true)
+    }
+    pool
+}
+
+pub fn pool_size(
+    use_lower: bool,
+    use_upper: bool,
+    use_digits: bool,
+    use_symbols: bool,
+    exclude_similar: bool,
+    symbols_pool: str = SYMBOLS,
+) -> u64 {
+    pool_string(use_lower, use_upper, use_digits, use_symbols, exclude_similar, symbols_pool).len()
+}

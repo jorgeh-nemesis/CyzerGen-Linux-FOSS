@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.cyzer.gen</id>
+  <name>Cyzer Gen (Lab)</name>
+  <summary>Local-only password and passphrase generator</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer id="org.cyzer">
+    <name>Cyzer Gen Lab</name>
+  </developer>
+  <url type="homepage">https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS</url>
+  <description>
+    <p>
+      Cyzer Gen (Lab) is the experimental native Linux desktop build of Cyzer Gen.
+      It generates passwords and passphrases locally with live entropy feedback,
+      presets, recent history, an optional PIN lock and a PT-BR (default) or
+      English interface.
+    </p>
+    <p>
+      The application declares no network capability and keeps all generated
+      secrets and settings on the local machine.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.cyzer.gen.desktop</launchable>
+  <provides>
+    <binary>cyzer-gen</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0-lab.1" date="2026-12-30" type="development">
+      <description>
+        <p>First experimental Linux preview: generator, passphrase mode, presets, history, NIST guidance, PT-BR/English UI and PIN lock.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

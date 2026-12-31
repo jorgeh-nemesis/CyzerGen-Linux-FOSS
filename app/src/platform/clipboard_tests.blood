@@ -1,0 +1,186 @@
+namespace app.platform.clipboard
+
+struct FakeClipboardState {
+    readable: bool
+    has_text: bool
+    text: str
+    writes: u64
+    clears: u64
+}
+
+service TestControl {
+    fn reset(readable: bool, has_text: bool, text: str);
+    fn set_readable(readable: bool);
+    fn writes() -> u64;
+    fn clears() -> u64;
+    fn current() -> str;
+}
+
+layer FakeClipboard: ClipboardIo, TestControl {
+    let state: std.sync.Shared<std.sync.Mutex<FakeClipboardState>> =
+        std.sync.Shared.new_mutex<FakeClipboardState>(FakeClipboardState {
+            readable: true, has_text: false, text: "", writes: 0, clears: 0,
+        })
+
+    fn reset(readable: bool, has_text: bool, text: str) {
+        std.sync.Shared.with_mutex<FakeClipboardState, ()>(state) { mut data =>
+            data.readable = readable
+            data.has_text = has_text
+            data.text = text.clone()
+            data.writes = 0
+            data.clears = 0
+        }
+    }
+
+    fn set_readable(readable: bool) {
+        std.sync.Shared.with_mutex<FakeClipboardState, ()>(state) { mut data =>
+            data.readable = readable
+        }
+    }
+
+    fn writes() -> u64 {
+        std.sync.Shared.with_mutex<FakeClipboardState, u64>(state) { mut data => data.writes }
+    }
+
+    fn clears() -> u64 {
+        std.sync.Shared.with_mutex<FakeClipboardState, u64>(state) { mut data => data.clears }
+    }
+
+    fn current() -> str {
+        std.sync.Shared.with_mutex<FakeClipboardState, str>(state) { mut data => data.text.clone() }
+    }
+
+    fn write(text: str) -> bool {
+        std.sync.Shared.with_mutex<FakeClipboardState, bool>(state) { mut data =>
+            data.readable = true
+            data.has_text = true
+            data.text = text.clone()
+            data.writes = data.writes + 1
+            true
+        }
+    }
+
+    fn read() -> ClipboardRead {
+        std.sync.Shared.with_mutex<FakeClipboardState, ClipboardRead>(state) { mut data =>
+            if !data.readable {
+                ClipboardRead.Unreadable
+            } else if !data.has_text {
+                ClipboardRead.Empty
+            } else {
+                ClipboardRead.Text(data.text.clone())
+            }
+        }
+    }
+
+    fn clear() -> bool {
+        std.sync.Shared.with_mutex<FakeClipboardState, bool>(state) { mut data =>
+            data.has_text = false
+            data.text = ""
+            data.clears = data.clears + 1
+            true
+        }
+    }
+}
+
+test "should_clear policy matches Android" {
+    provide { app.platform.crypto_ffi.Sodium } {
+        let d = digest_of("s3cret-Pa55")?
+        assert should_clear(ClipboardRead.Unreadable, d.view_of())
+        assert should_clear(ClipboardRead.Text("s3cret-Pa55"), d.view_of())
+        assert !should_clear(ClipboardRead.Text("another copy"), d.view_of())
+        assert !should_clear(ClipboardRead.Empty, d.view_of())
+    }
+}
+
+test "copy writes and clears after 45 seconds" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert copy(mut m, "my-secret", 1_000)
+        assert TestControl.writes() == 1
+        assert TestControl.current() == "my-secret"
+        assert m.pending
+        assert m.deadline_ms == 46_000
+        assert !tick(mut m, 45_999)
+        assert TestControl.clears() == 0
+        assert TestControl.current() == "my-secret"
+        assert tick(mut m, 46_000)
+        assert TestControl.clears() == 1
+        let after = ClipboardIo.read()
+        assert after is ClipboardRead.Empty
+        assert !m.pending
+        // Further ticks do nothing.
+        assert !tick(mut m, 999_999)
+        assert TestControl.clears() == 1
+    }
+}
+
+test "user copied something else: leave it alone and drop timer" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert copy(mut m, "my-secret", 0)
+        // Simulate another app overwriting the clipboard.
+        let _ = ClipboardIo.write("a link the user copied later")
+        assert !tick(mut m, 45_000)
+        assert TestControl.clears() == 0
+        assert TestControl.current() == "a link the user copied later"
+        assert !m.pending
+    }
+}
+
+test "unreadable clipboard is cleared because ownership cannot be verified" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert copy(mut m, "my-secret", 100)
+        TestControl.set_readable(false)
+        assert tick(mut m, 45_100)
+        assert TestControl.clears() == 1
+    }
+}
+
+test "new copy replaces the previous timer" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert copy(mut m, "first", 0)
+        assert copy(mut m, "second", 20_000)
+        assert m.deadline_ms == 65_000
+        assert TestControl.current() == "second"
+        // Old deadline passes: nothing happens.
+        assert !tick(mut m, 45_000)
+        assert TestControl.clears() == 0
+        assert tick(mut m, 65_000)
+        assert TestControl.clears() == 1
+    }
+}
+
+test "empty text is ignored and failed write keeps state" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert !copy(mut m, "", 0)
+        assert !m.pending
+        assert TestControl.writes() == 0
+        assert copy(mut m, "abc", 10)
+        assert m.pending
+    }
+}
+
+test "cancel and clear_now on lock" {
+    provide { FakeClipboard, app.platform.crypto_ffi.Sodium } {
+        TestControl.reset(true, false, "")
+        let m = ClipboardManager {}
+        assert copy(mut m, "secret", 0)
+        clear_now(mut m)
+        assert TestControl.clears() == 1
+        assert !m.pending
+        assert !clear_now(mut m)
+        assert copy(mut m, "secret2", 0)
+        cancel(mut m)
+        assert !m.pending
+        assert !tick(mut m, 1_000_000)
+        assert TestControl.clears() == 1
+    }
+}

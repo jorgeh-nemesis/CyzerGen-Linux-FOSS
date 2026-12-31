@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Cyzer Gen (Lab)
+Name[pt_BR]=Cyzer Gen (Lab)
+Comment=Local-only password and passphrase generator (experimental Linux build)
+Comment[pt_BR]=Gerador local de senhas e frases-senha (build experimental para Linux)
+Exec=cyzer-gen
+Icon=org.cyzer.gen
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passphrase;generator;security;senha;gerador;
+StartupNotify=true

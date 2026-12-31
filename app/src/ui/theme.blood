@@ -1,0 +1,470 @@
+namespace app.ui.theme
+
+// Cyzer Gen desktop theme: a precision-instrument reading of the Cyzer
+// identity. Deep, depth-tinted near-black canvas, matte panels, quiet Paper
+// text and Signal green spent only where it means something. Frost is reserved
+// for the result hero and the lock/PIN sheets.
+// Inter and JetBrains Mono are registered into FACE_USER.. slots by the shell
+// from the bundled app/assets/fonts directory (or CYZER_GEN_FONT_DIR).
+
+// App-registered face slots (ui.FACE_USER is 16). Inter 16..19, JetBrains 20..23.
+pub const FACE_INTER_REGULAR: u8 = 16u8
+pub const FACE_INTER_MEDIUM: u8 = 17u8
+pub const FACE_INTER_SEMIBOLD: u8 = 18u8
+pub const FACE_INTER_BOLD: u8 = 19u8
+pub const FACE_MONO_REGULAR: u8 = 20u8
+pub const FACE_MONO_MEDIUM: u8 = 21u8
+pub const FACE_MONO_SEMIBOLD: u8 = 22u8
+pub const FACE_MONO_BOLD: u8 = 23u8
+
+// Desktop layout tokens shared by the shell and the responsive screens.
+pub const WIDE_BREAKPOINT: f32 = 900.0
+pub const RAIL_WIDTH: f32 = 232.0
+pub const WIDE_CONTENT_PAD: f32 = 28.0
+pub const WIDE_COLUMN_GAP: f32 = 20.0
+pub const CARD_PAD: f32 = 16.0
+
+pub fn hex(rgb: u32, alpha: f32) -> ui.Color {
+    ui.Color.from_rgb(rgb, alpha)
+}
+
+/// Font with explicit tracking (letter spacing) in points.
+pub fn tracked(size_pt: f32, face: u8, spacing: f32) -> ui.Font {
+    ui.Font { letter_spacing: spacing, ..ui.Font.sized(size_pt, face) }
+}
+
+/// Central palette shared with Cyzer Pass (Identidade Visual v3).
+pub struct Palette {
+    pub background: ui.Color
+    pub surface: ui.Color
+    pub surface_elevated: ui.Color
+    pub surface_highlight: ui.Color
+    pub rail: ui.Color
+    pub outline: ui.Color
+    pub accent: ui.Color
+    pub accent_soft: ui.Color
+    pub accent_border: ui.Color
+    pub accent_track: ui.Color
+    pub growth: ui.Color
+    pub text_primary: ui.Color
+    pub text_secondary: ui.Color
+    pub text_muted: ui.Color
+    pub tab_idle: ui.Color
+    pub warning: ui.Color
+    pub warning_soft: ui.Color
+    pub danger: ui.Color
+    pub black: ui.Color
+    // Dark glass tokens (result hero + lock/PIN sheets).
+    pub glass_card_fill: ui.Color
+    pub glass_bar_fill: ui.Color
+    pub glass_sheet_fill: ui.Color
+    pub glass_card_fill_blurred: ui.Color
+    pub glass_card_fill_frosted: ui.Color
+    pub glass_sheet_fill_blurred: ui.Color
+    pub glass_highlight: ui.Color
+    pub glass_layer_fill: ui.Color
+    pub glass_layer_fill_hover: ui.Color
+    pub glass_layer_border: ui.Color
+    pub ambient_glow: ui.Color
+    pub ambient_glow_soft: ui.Color
+    pub lock_bloom_primary: ui.Color
+    pub lock_bloom_primary_soft: ui.Color
+    pub lock_bloom_secondary: ui.Color
+    pub lock_bloom_secondary_soft: ui.Color
+    pub very_strong: ui.Color
+}
+
+pub fn dark() -> Palette {
+    // The Linux renderer blends translucent fills in linear RGB, while the
+    // reference UI composites in encoded sRGB. Translucent fills, borders and
+    // rims are precomposited in encoded sRGB so they land on the intended tone.
+    let bg = hex(0x0B0E0D, 1.0)
+    let surface = hex(0x141917, 1.0)
+    let elevated = hex(0x1A211D, 1.0)
+    let highlight = hex(0x232B26, 1.0)
+    let accent = hex(0x00CF6A, 1.0)
+    let white = hex(0xFFFFFF, 1.0)
+    Palette {
+        background: bg
+        surface: surface
+        surface_elevated: elevated
+        surface_highlight: highlight
+        rail: hex(0x0E1211, 1.0)
+        outline: hex(0x29322D, 1.0)
+        accent: accent
+        accent_soft: ui.Color.over_srgb(surface, accent, 0.14)
+        accent_border: ui.Color.over_srgb(surface, accent, 0.42)
+        accent_track: ui.Color.over_srgb(bg, accent, 0.20)
+        growth: hex(0x06B051, 1.0)
+        text_primary: hex(0xF1F4EF, 1.0)
+        text_secondary: hex(0xB6BEB8, 1.0)
+        text_muted: hex(0x7D8781, 1.0)
+        tab_idle: hex(0x8C9690, 1.0)
+        warning: hex(0xFFC857, 1.0)
+        warning_soft: ui.Color.over_srgb(surface, hex(0xFFC857, 1.0), 0.12)
+        danger: hex(0xFF6B6B, 1.0)
+        black: hex(0x000000, 1.0)
+        // Solid dark-glass fills keep the chrome neutral over the backdrop;
+        // the glass shader adds the lit rim, sheen and top wash.
+        glass_card_fill: surface
+        glass_bar_fill: hex(0x121715, 1.0)
+        glass_sheet_fill: hex(0x101513, 1.0)
+        glass_card_fill_blurred: surface
+        glass_card_fill_frosted: surface.with_alpha(0.74)
+        glass_sheet_fill_blurred: hex(0x101613, 1.0).with_alpha(0.82)
+        glass_highlight: ui.Color.over_srgb(surface, white, 0.18)
+        glass_layer_fill: ui.Color.over_srgb(surface, white, 0.045)
+        glass_layer_fill_hover: ui.Color.over_srgb(surface, white, 0.095)
+        glass_layer_border: ui.Color.over_srgb(surface, white, 0.10)
+        // Kept as sRGB-alpha tokens; art.blood encodes them to sRGB blend alpha.
+        ambient_glow: accent.with_alpha(0.11)
+        ambient_glow_soft: accent.with_alpha(0.06)
+        lock_bloom_primary: accent.with_alpha(0.23)
+        lock_bloom_primary_soft: accent.with_alpha(0.11)
+        lock_bloom_secondary: hex(0x06B051, 1.0).with_alpha(0.18)
+        lock_bloom_secondary_soft: hex(0x06B051, 1.0).with_alpha(0.08)
+        // Lumen green: distinct from Signal, only for the top strength tier.
+        very_strong: hex(0x5BE38C, 1.0)
+    }
+}
+
+// Spacing scale (pt) used by the screens.
+pub const SPACE_XS: f32 = 4.0
+pub const SPACE_SM: f32 = 8.0
+pub const SPACE_MD: f32 = 12.0
+pub const SPACE_LG: f32 = 16.0
+pub const SPACE_XL: f32 = 24.0
+pub const SPACE_XXL: f32 = 32.0
+
+// Corner radii for the desktop surfaces.
+pub const RADIUS_SMALL: f32 = 10.0
+pub const RADIUS_MEDIUM: f32 = 12.0
+pub const RADIUS_LARGE: f32 = 18.0
+pub const RADIUS_HERO: f32 = 22.0
+pub const RADIUS_KEY: f32 = 14.0
+
+// ---------------------------------------------------------------------------
+// Type scale.
+
+pub fn font_body() -> ui.Font { ui.Font { line_height: 20.0, ..ui.Font.sized(14.0, FACE_INTER_REGULAR) } }
+pub fn font_body_large() -> ui.Font { ui.Font { line_height: 23.0, ..ui.Font.sized(16.0, FACE_INTER_REGULAR) } }
+pub fn font_body_small() -> ui.Font { ui.Font.sized(12.0, FACE_INTER_REGULAR) }
+pub fn font_label() -> ui.Font { tracked(14.0, FACE_INTER_BOLD, 1.5) }
+pub fn font_label_small() -> ui.Font { tracked(11.0, FACE_INTER_SEMIBOLD, 1.1) }
+pub fn font_section_caption() -> ui.Font { tracked(11.0, FACE_INTER_SEMIBOLD, 1.4) }
+pub fn font_card_title() -> ui.Font { ui.Font.sized(16.0, FACE_INTER_SEMIBOLD) }
+pub fn font_header() -> ui.Font { ui.Font.sized(24.0, FACE_INTER_BOLD) }
+pub fn font_tab() -> ui.Font { ui.Font.sized(14.0, FACE_INTER_SEMIBOLD) }
+pub fn font_tab_idle() -> ui.Font { ui.Font.sized(14.0, FACE_INTER_REGULAR) }
+pub fn font_chip() -> ui.Font { ui.Font.sized(13.0, FACE_INTER_SEMIBOLD) }
+pub fn font_character() -> ui.Font { ui.Font.sized(14.0, FACE_INTER_SEMIBOLD) }
+pub fn font_mode() -> ui.Font { ui.Font.sized(13.0, FACE_INTER_SEMIBOLD) }
+pub fn font_mono(size_pt: f32) -> ui.Font { ui.Font.sized(size_pt, FACE_MONO_REGULAR) }
+pub fn mono_sized(size_pt: f32) -> ui.Font { ui.Font.sized(size_pt, FACE_MONO_REGULAR) }
+pub fn font_secret() -> ui.Font { ui.Font { line_height: 32.0, ..ui.Font.sized(24.0, FACE_MONO_MEDIUM) } }
+pub fn font_counter() -> ui.Font { ui.Font.sized(18.0, FACE_MONO_BOLD) }
+pub fn font_history() -> ui.Font { ui.Font.sized(13.0, FACE_MONO_REGULAR) }
+pub fn font_big_digits() -> ui.Font { ui.Font.sized(24.0, FACE_MONO_REGULAR) }
+pub fn font_keypad() -> ui.Font { ui.Font.sized(24.0, FACE_MONO_REGULAR) }
+pub fn font_wordmark() -> ui.Font { ui.Font.sized(30.0, FACE_MONO_BOLD) }
+pub fn font_wordmark_small() -> ui.Font { ui.Font.sized(24.0, FACE_MONO_BOLD) }
+pub fn font_brand() -> ui.Font { tracked(16.0, FACE_INTER_BOLD, 1.8) }
+pub fn font_brand_suffix() -> ui.Font { tracked(16.0, FACE_INTER_BOLD, 1.8) }
+
+/// Maps domain strength to its palette color: Weak=danger, Fair=warning,
+/// Strong=Signal accent, VeryStrong=Lumen green.
+pub fn strength_color(p: Palette, strength: app.domain.entropy.Strength) -> ui.Color {
+    match strength {
+        .Weak => p.danger,
+        .Fair => p.warning,
+        .Strong => p.accent,
+        .VeryStrong => p.very_strong,
+    }
+}
+
+/// Root page style: deep near-black canvas, no inner padding (the shell owns it).
+pub fn page_style(p: Palette) -> ui.Style {
+    ui.Style { bg: .Some(p.background), pad: ui.Insets.zero() }
+}
+
+/// Lit glass rim for the result hero: hairline inner rim, soft Fresnel edge,
+/// top sheen, corner catch-light and a shallow top-down wash.
+pub fn glass_rim_card() -> ui.GlassRim {
+    ui.GlassRim {
+        width: 1.0
+        glow_spread: 12.0
+        glow: 0.04
+        prism: 0.0
+        sheen: 0.68
+        corner: 0.88
+        wash: 0.03
+    }
+}
+
+/// Slightly heavier rim for full-width bars.
+pub fn glass_rim_bar() -> ui.GlassRim {
+    ui.GlassRim {
+        width: 1.0
+        glow_spread: 8.0
+        glow: 0.025
+        prism: 0.0
+        sheen: 0.75
+        corner: 0.70
+        wash: 0.032
+    }
+}
+
+/// Dense sheet rim for the lock / PIN wizard card over the lock blooms.
+pub fn glass_rim_sheet() -> ui.GlassRim {
+    ui.GlassRim {
+        width: 1.0
+        glow_spread: 16.0
+        glow: 0.05
+        prism: 0.0
+        sheen: 0.72
+        corner: 0.90
+        wash: 0.032
+    }
+}
+
+/// Quiet inset rim for layers nested inside a glass card (secret box, confirm card).
+pub fn glass_rim_inset() -> ui.GlassRim {
+    ui.GlassRim {
+        width: 1.0
+        glow_spread: 4.0
+        glow: 0.0
+        prism: 0.0
+        sheen: 0.24
+        corner: 0.42
+        wash: 0.010
+    }
+}
+
+/// Matte rounded panel used by every regular card (options, history, NIST,
+/// settings). No frost, no overlay: the canvas stays calm and legible.
+pub fn card_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: RADIUS_LARGE
+        pad: ui.Insets.all(CARD_PAD)
+    }
+}
+
+/// Smaller matte layer (inline confirmation, grouped rows) nested inside a card.
+pub fn small_card_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_elevated)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: RADIUS_MEDIUM
+        pad: ui.Insets.all(SPACE_MD)
+    }
+}
+
+/// The result hero: the one frosted surface in the workspace. It is its own
+/// overlay layer with a real blurred backdrop underneath a translucent dark
+/// fill, so the ambient bloom reads through the glass while the secret stays
+/// crisp on top.
+pub fn hero_card_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.glass_card_fill_frosted)
+        border: .Some(p.glass_highlight)
+        border_w: 1.0
+        glass: .Surface
+        glass_rim: .Some(glass_rim_card())
+        radius: RADIUS_HERO
+        pad: ui.Insets.all(20.0)
+        overlay: true
+        blocks_input: false
+        frost: 1.0
+    }
+}
+
+/// Primary button (Signal fill, near-black text).
+pub fn primary_button_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.growth)
+        pressed_bg: .Some(p.growth)
+        color: .Some(p.black)
+        radius: 12.0
+        pad: ui.Insets.xy(SPACE_XL, SPACE_MD)
+        font: ui.Font.sized(14.0, FACE_INTER_BOLD)
+        text_align: .Some(ui.TextAlign.Center)
+    }
+}
+
+/// Secondary / outlined button on the dark surface.
+pub fn secondary_button_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_elevated)
+        hover_bg: .Some(p.surface_highlight)
+        pressed_bg: .Some(p.surface_highlight)
+        color: .Some(p.text_primary)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: 12.0
+        pad: ui.Insets.xy(SPACE_XL, SPACE_MD)
+        font: ui.Font.sized(14.0, FACE_INTER_SEMIBOLD)
+        text_align: .Some(ui.TextAlign.Center)
+    }
+}
+
+/// Compact primary action for the result hero, so Copy + Regenerate fit side
+/// by side even in the narrowest wide-layout column (900 pt viewport).
+pub fn action_primary_button_style(p: Palette) -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(14.0, 10.0), ..primary_button_style(p) }
+}
+
+/// Compact secondary action paired with the result hero's primary button.
+pub fn action_secondary_button_style(p: Palette) -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(14.0, 10.0), ..secondary_button_style(p) }
+}
+
+/// Outlined accent button (inline confirmations, secondary accent actions).
+pub fn accent_outline_button_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent_soft)
+        pressed_bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        border: .Some(p.accent_border)
+        border_w: 1.0
+        radius: 12.0
+        pad: ui.Insets.xy(SPACE_XL, SPACE_MD)
+        font: ui.Font.sized(13.0, FACE_INTER_SEMIBOLD)
+        text_align: .Some(ui.TextAlign.Center)
+    }
+}
+
+/// Text-only accent button (clear history, change pin).
+pub fn text_button_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: RADIUS_SMALL
+        pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+        font: ui.Font.sized(13.0, FACE_INTER_MEDIUM)
+    }
+}
+
+/// Selectable character-set chip.
+pub fn chip_style(p: Palette, selected: bool) -> ui.Style {
+    if selected {
+        ui.Style {
+            bg: .Some(p.accent_soft)
+            hover_bg: .Some(p.accent_soft)
+            color: .Some(p.accent)
+            border: .Some(p.accent_border)
+            border_w: 1.0
+            radius: RADIUS_MEDIUM
+            pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+            font: ui.Font.sized(14.0, FACE_INTER_SEMIBOLD)
+            text_align: .Some(ui.TextAlign.Center)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(p.surface_elevated)
+            hover_bg: .Some(p.surface_highlight)
+            color: .Some(p.text_secondary)
+            border: .Some(p.outline)
+            border_w: 1.0
+            radius: RADIUS_MEDIUM
+            pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+            font: ui.Font.sized(14.0, FACE_INTER_SEMIBOLD)
+            text_align: .Some(ui.TextAlign.Center)
+        }
+    }
+}
+
+/// Disabled chip (last remaining character class).
+pub fn disabled_chip_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_elevated)
+        color: .Some(p.text_muted)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: RADIUS_MEDIUM
+        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+        font: ui.Font.sized(14.0, FACE_INTER_SEMIBOLD)
+        text_align: .Some(ui.TextAlign.Center)
+        opacity: 0.45
+    }
+}
+
+/// Preset chip: quiet matte fill, outline border, compact semibold label.
+pub fn preset_chip_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_elevated)
+        hover_bg: .Some(p.surface_highlight)
+        color: .Some(p.text_primary)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: RADIUS_SMALL
+        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+        font: font_chip()
+        text_align: .Some(ui.TextAlign.Center)
+    }
+}
+
+/// Mode segmented pill: selected Paper fill, idle transparent.
+pub fn mode_pill_style(p: Palette, selected: bool) -> ui.Style {
+    if selected {
+        ui.Style {
+            bg: .Some(p.text_primary)
+            hover_bg: .Some(p.text_primary)
+            color: .Some(p.background)
+            border_w: 0.0
+            corners: .Capsule
+            pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+            font: font_mode()
+            text_align: .Some(ui.TextAlign.Center)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.surface_elevated)
+            color: .Some(p.text_secondary)
+            border_w: 0.0
+            corners: .Capsule
+            pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+            font: font_mode()
+            text_align: .Some(ui.TextAlign.Center)
+        }
+    }
+}
+
+/// Number pad cell: 58pt high, 14pt radius, glass layer fill, outline border.
+pub fn keypad_key_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.glass_layer_fill)
+        hover_bg: .Some(p.glass_layer_fill_hover)
+        pressed_bg: .Some(p.accent_soft)
+        color: .Some(p.text_primary)
+        border: .Some(p.glass_layer_border)
+        border_w: 1.0
+        radius: RADIUS_KEY
+        pad: ui.Insets.all(SPACE_SM)
+        font: font_keypad()
+        text_align: .Some(ui.TextAlign.Center)
+    }
+}
+
+/// Section caption ("Character sets", "Presets", "Recent").
+pub fn caption_style(p: Palette) -> ui.Style {
+    ui.Style { color: .Some(p.text_muted), font: font_section_caption() }
+}
+
+/// Status line colors for transient feedback.
+pub fn notice_color(p: Palette, notice: app.Notice) -> ui.Color {
+    match notice {
+        .None => p.text_muted,
+        .WrongPin | .PinTooShort | .PinMismatch | .TokenIncorrect | .TokenLocked => p.danger,
+        .StorageUnavailable => p.warning,
+        .Copied | .PinEnabled | .PinChanged => p.accent,
+        .ClipboardCleared | .HistoryCleared | .PinDisabled => p.text_secondary,
+    }
+}

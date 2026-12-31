@@ -1,0 +1,48 @@
+namespace app.ui.controller
+
+layer ConstantRandom: app.domain.password_generator.RandomSource {
+    fn draw_below(n: u64) -> u64 fails { std.os.Errno } {
+        if n <= 1 { 0 } else { 1 }
+    }
+}
+
+test "generate_current fills a password matching the options" {
+    provide { ConstantRandom } {
+        let s = app.initial()
+        assert generate_current(mut s)
+        assert s.generated_password.len() == 16
+        assert s.entropy > 0.0
+        assert s.history.len() == 1
+        assert s.history[0] == s.generated_password
+        assert s.preview_entropy == s.entropy
+    }
+}
+
+test "generate_current builds passphrases with capitalization" {
+    provide { ConstantRandom } {
+        let s = app.initial()
+        s.apply_preset(.Memorable)
+        assert generate_current(mut s)
+        let words = s.generated_password.split("-")
+        assert words.len() == 5
+        for w in words {
+            assert w.len() > 0
+            let first = w.byte(0)
+            assert first >= 65 && first <= 90
+        }
+        assert s.entropy > 40.0
+    }
+}
+
+test "successive generations prepend to the recent list" {
+    provide { ConstantRandom } {
+        let s = app.initial()
+        assert generate_current(mut s)
+        let first = s.generated_password.clone()
+        s.apply_preset(.PinOnly)
+        assert generate_current(mut s)
+        assert s.history.len() == 2
+        assert s.history[0] == s.generated_password
+        assert s.history[1] == first
+    }
+}

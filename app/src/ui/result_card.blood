@@ -1,0 +1,135 @@
+namespace app.ui.result_card
+
+// Result card restyled from Android PasswordResultCard / StrengthMeter /
+// CopyButton: accent monospace secret (JetBrains Mono Medium 20) inside a dark
+// glass box, a 4-segment capsule strength meter, and Generate / Regenerate +
+// outlined Copy actions. Pure view over `AppState`; actions are messages.
+
+pub const METER_FULL_BITS: f64 = 100.0
+
+fn txt(s: app.AppState, key: app.i18n.Key) -> str {
+    app.i18n.text(s.lang, key)
+}
+
+/// Copy label for a strength value.
+pub fn strength_label_key(strength: app.domain.entropy.Strength) -> app.i18n.Key {
+    match strength {
+        .Weak => .StrengthWeak
+        .Fair => .StrengthFair
+        .Strong => .StrengthStrong
+        .VeryStrong => .StrengthVeryStrong
+    }
+}
+
+/// Strength label for the live preview entropy.
+pub fn strength_text(s: app.AppState) -> str {
+    let strength = app.domain.entropy.get_strength(s.preview_entropy)
+    txt(s, strength_label_key(strength))
+}
+
+/// "NN bits" text for the live preview entropy (rounded to whole bits).
+pub fn bits_text(bits: f64) -> str {
+    let n = if bits > 0.0 { std.f64.round(bits) } else { 0.0 }
+    let s: str = ""
+    s.push(std.text.show(n.to_u64()))
+    s.push(" bits")
+    s
+}
+
+/// Meter fraction in [0, 1] for the preview entropy.
+pub fn meter_fraction(bits: f64) -> f32 {
+    if !std.f64.is_finite(bits) || bits <= 0.0 {
+        return 0.0
+    }
+    let r = bits / METER_FULL_BITS
+    if r >= 1.0 {
+        return 1.0
+    }
+    r.to_f32()
+}
+
+fn draw_secret(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    if s.generated_password.is_empty() {
+        let title = v.style(ui.Style {
+            color: .Some(p.text_primary)
+            font: ui.Font.sized(20.0, app.ui.theme.FACE_INTER_SEMIBOLD)
+        })
+        let sub = v.style(ui.Style { color: .Some(p.text_secondary), font: app.ui.theme.font_body() })
+        v.col("empty", ui.Box { gap: app.ui.theme.SPACE_XS }) { mut v =>
+            v.text("empty_title", txt(s, .GeneratePasswordTitle), title)
+            v.text("empty_subtitle", txt(s, .GeneratePasswordSubtitle), sub)
+        }
+        return
+    }
+    let inset = ui.Color.over_srgb(p.surface, p.black, 0.42)
+    let box_st = v.style(ui.Style {
+        bg: .Some(inset)
+        border: .Some(p.outline)
+        border_w: 1.0
+        radius: app.ui.theme.RADIUS_MEDIUM
+        pad: ui.Insets.all(app.ui.theme.SPACE_LG)
+    })
+    let secret_st = v.style(ui.Style {
+        color: .Some(p.accent)
+        font: app.ui.theme.font_secret()
+    })
+    v.col("secret_box", ui.Box { w: .Fill, style: box_st }) { mut v =>
+        v.text("secret", s.generated_password, secret_st)
+    }
+}
+
+fn draw_strength(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let strength = app.domain.entropy.get_strength(s.preview_entropy)
+    let color = app.ui.theme.strength_color(p, strength)
+    let label_st = v.style(ui.Style {
+        color: .Some(color)
+        font: ui.Font.sized(13.0, app.ui.theme.FACE_INTER_SEMIBOLD)
+    })
+    v.col("strength", ui.Box { gap: app.ui.theme.SPACE_SM }) { mut v =>
+        v.row("strength_row", ui.Box { align: .Center }) { mut v =>
+            v.text("strength_label", strength_text(s), label_st)
+            v.space()
+            v.text("strength_bits", bits_text(s.preview_entropy), v.style(ui.Style {
+                color: .Some(p.text_secondary)
+                font: ui.Font.sized(12.0, app.ui.theme.FACE_INTER_MEDIUM)
+            }))
+        }
+        let frac = meter_fraction(s.preview_entropy)
+        v.row("strength_meter", ui.Box { w: .Fill, h: .Fixed { pt: 5.0 }, gap: 4.0 }) { mut v =>
+            for i in 0..4 {
+                let threshold = (i.to_f32() + 0.01) / 4.0
+                let on = frac >= threshold
+                let seg = v.style(ui.Style {
+                    corners: .Capsule
+                    bg: .Some(if on { color } else { p.outline })
+                })
+                v.col("seg${i}", ui.Box { w: .Fill, h: .Fill, style: seg }, |mut _v| {})
+            }
+        }
+    }
+}
+
+fn draw_actions(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let primary = v.style(app.ui.theme.action_primary_button_style(p))
+    let secondary = v.style(app.ui.theme.action_secondary_button_style(p))
+    v.row("actions", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_SM }) { mut v =>
+        if s.generated_password.is_empty() {
+            v.button_box("generate", txt(s, .BtnGenerate), .Fill, .Hug, primary, .Generate)
+        } else {
+            // Copy is the primary next action once a secret exists; regenerate
+            // stays available as a quiet secondary button.
+            v.button_box("regenerate", txt(s, .BtnRegenerate), .Hug, .Hug, secondary, .Regenerate)
+            v.button_box("copy", txt(s, .BtnCopy), .Fill, .Hug, primary, .CopyCurrent)
+        }
+    }
+}
+
+/// Main draw function for the frosted result hero.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let card = v.style(app.ui.theme.hero_card_style(p))
+    v.col("result", ui.Box { w: .Fill, gap: app.ui.theme.SPACE_MD, style: card }) { mut v =>
+        draw_secret(s, p, mut v)
+        draw_strength(s, p, mut v)
+        draw_actions(s, p, mut v)
+    }
+}

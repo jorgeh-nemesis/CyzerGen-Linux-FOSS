@@ -1,0 +1,80 @@
+namespace app.domain.options
+
+test "defaults match Android GeneratorUiState" {
+    let o = Options {}
+    assert !o.is_passphrase_mode
+    assert o.lower && o.upper && o.digits && !o.symbols
+    assert o.exclude_similar
+    assert o.password_length == 16
+    assert o.word_count == 5
+    assert !o.capitalize_words
+    assert !o.use_url_safe_symbols
+    assert enabled_character_set_count(o) == 3
+    assert effective_pool_size(o) == 55
+}
+
+test "bounds accept and reject values" {
+    assert !valid_password_length(0)
+    assert !valid_password_length(3)
+    assert valid_password_length(4)
+    assert valid_password_length(6)
+    assert valid_password_length(128)
+    assert !valid_password_length(129)
+    assert valid_word_count(0) == false
+    assert valid_word_count(1)
+    assert valid_word_count(16)
+    assert !valid_word_count(17)
+    assert clamp_password_length(0) == MIN_PASSWORD_LENGTH
+    assert clamp_password_length(999) == MAX_PASSWORD_LENGTH
+    assert clamp_word_count(0) == MIN_WORD_COUNT
+    assert clamp_word_count(99) == MAX_WORD_COUNT
+}
+
+test "preset NIST strong" {
+    let o = apply_preset(Options { is_passphrase_mode: true, symbols: true, use_url_safe_symbols: true, exclude_similar: true, password_length: 10 }, .NistStrong)
+    assert !o.is_passphrase_mode
+    assert o.password_length == 24
+    assert o.lower && o.upper && o.digits && !o.symbols
+    assert !o.exclude_similar
+    assert !o.use_url_safe_symbols
+}
+
+test "preset memorable keeps character options" {
+    let o = apply_preset(Options { lower: false, upper: false, digits: true, symbols: false, password_length: 12 }, .Memorable)
+    assert o.is_passphrase_mode
+    assert o.word_count == 5
+    assert o.capitalize_words
+    assert !o.use_url_safe_symbols
+    assert !o.lower && !o.upper && o.digits
+    assert o.password_length == 12
+}
+
+test "preset pin only" {
+    let o = apply_preset(Options {}, .PinOnly)
+    assert !o.is_passphrase_mode
+    assert o.password_length == 6
+    assert !o.lower && !o.upper && o.digits && !o.symbols
+    assert !o.exclude_similar
+    assert !o.use_url_safe_symbols
+    assert enabled_character_set_count(o) == 1
+}
+
+test "preset url safe" {
+    let o = apply_preset(Options { is_passphrase_mode: true, symbols: false, exclude_similar: false }, .UrlSafe)
+    assert !o.is_passphrase_mode
+    assert o.password_length == 16
+    assert o.lower && o.upper && o.digits && o.symbols
+    assert o.exclude_similar
+    assert o.use_url_safe_symbols
+    assert effective_pool_size(o) == 59
+    assert symbols_pool(o) == "-._~"
+}
+
+test "url safe pool size" {
+    let o = Options { symbols: true, use_url_safe_symbols: true }
+    // 26 lower + 26 upper + 10 digits + 4 symbols = 66, minus 7 similar = 59.
+    assert effective_pool_size(o) == 59
+    let o2 = Options { symbols: true }
+    assert effective_pool_size(o2) == 81
+    assert symbols_pool(Options {}).len() == 26
+}

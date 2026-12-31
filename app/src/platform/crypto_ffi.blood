@@ -1,0 +1,176 @@
+namespace app.platform.crypto_ffi
+
+// Cryptography boundary: libsodium through the six-function C shim in
+// `sodium_shim.c`. Blood never implements crypto primitives for production.
+//
+// Primitives:
+//   - random_bytes: OS CSPRNG (`randombytes_buf`)
+//   - argon2id: Argon2id13 password hashing (`crypto_pwhash`)
+//   - aead_seal / aead_open: XChaCha20-Poly1305 (`crypto_aead_xchacha20poly1305_ietf`)
+
+pub const SALT_BYTES: u64 = 16
+pub const KEY_BYTES: u64 = 32
+pub const NONCE_BYTES: u64 = 24
+pub const TAG_BYTES: u64 = 16
+
+// Argon2id parameters for PIN verifiers. 64 MiB / 2 passes stays interactive
+// on desktop hardware while making offline guessing expensive; see ADR 0001.
+pub const PIN_OPSLIMIT: u64 = 2
+pub const PIN_MEMLIMIT: u64 = 67_108_864 // 64 MiB
+pub const PIN_OUT_BYTES: u64 = 32
+
+pub enum CryptoError {
+    Init,
+    Param,
+    Auth,
+}
+
+// Raw C-ABI entry points defined in sodium_shim.c. Private: callers use the
+// checked wrappers below, which enforce lengths and map status codes.
+pub shareable extern service Sodium {
+    priv fn random_bytes(mut out: [u8]) -> i32 = "cyzer_random_bytes"
+    priv fn sha256(mut out: [u8], input: [u8]) -> i32 = "cyzer_sha256"
+    priv fn argon2id(
+        mut out: [u8],
+        pw: [u8],
+        salt: [u8],
+        opslimit: u64,
+        memlimit: u64,
+    ) -> i32 = "cyzer_argon2id"
+    priv fn aead_seal(
+        plain: [u8],
+        aad: [u8],
+        nonce: [u8],
+        key: [u8],
+        mut out: [u8],
+    ) -> i32 = "cyzer_aead_seal"
+    priv fn aead_open(
+        ct: [u8],
+        aad: [u8],
+        nonce: [u8],
+        key: [u8],
+        mut out: [u8],
+    ) -> i32 = "cyzer_aead_open"
+}
+
+// libsodium status codes from sodium_shim.c.
+fn status_error(rc: i32) -> CryptoError {
+    if rc == 0 {
+        // Unreachable for a checked error path; callers only call this on rc != 0.
+        return .Param
+    }
+    if rc == -1 { return .Init }
+    if rc == -2 { return .Auth }
+    .Param
+}
+
+pub fn random_bytes(len: u64) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    let out = Vec.zeroed_u8(len)
+    if len == 0 {
+        return out
+    }
+    let rc = Sodium.random_bytes(mut out.slice_mut(0, len))
+    if rc != 0 {
+        fail status_error(rc)
+    }
+    out
+}
+
+pub fn sha256(input: [u8]) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    let out = Vec.zeroed_u8(32)
+    let rc = Sodium.sha256(mut out.slice_mut(0, 32), input)
+    if rc != 0 {
+        fail status_error(rc)
+    }
+    out
+}
+
+pub fn argon2id(
+    password: [u8],
+    salt: [u8],
+    out_len: u64,
+    opslimit: u64,
+    memlimit: u64,
+) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    if salt.len() != SALT_BYTES || out_len < 16 || out_len > 64 {
+        fail CryptoError.Param
+    }
+    if opslimit == 0 || memlimit == 0 {
+        fail CryptoError.Param
+    }
+    let out = Vec.zeroed_u8(out_len)
+    let rc = Sodium.argon2id(mut out.slice_mut(0, out_len), password, salt, opslimit, memlimit)
+    if rc != 0 {
+        fail status_error(rc)
+    }
+    out
+}
+
+pub fn aead_seal(
+    key: [u8],
+    nonce: [u8],
+    aad: [u8],
+    plain: [u8],
+) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    if key.len() != KEY_BYTES || nonce.len() != NONCE_BYTES {
+        fail CryptoError.Param
+    }
+    let out_len = plain.len() + TAG_BYTES
+    let out = Vec.zeroed_u8(out_len)
+    let rc = Sodium.aead_seal(plain, aad, nonce, key, mut out.slice_mut(0, out_len))
+    if rc != 0 {
+        fail status_error(rc)
+    }
+    out
+}
+
+pub fn aead_open(
+    key: [u8],
+    nonce: [u8],
+    aad: [u8],
+    ciphertext: [u8],
+) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    if key.len() != KEY_BYTES || nonce.len() != NONCE_BYTES {
+        fail CryptoError.Param
+    }
+    if ciphertext.len() < TAG_BYTES {
+        fail CryptoError.Param
+    }
+    let out_len = ciphertext.len() - TAG_BYTES
+    let out = Vec.zeroed_u8(out_len)
+    let rc = Sodium.aead_open(ciphertext, aad, nonce, key, mut out.slice_mut(0, out_len))
+    if rc != 0 {
+        fail status_error(rc)
+    }
+    out
+}
+
+// One-shot PIN verifier: derives a 32-byte Argon2id tag from the PIN and a
+// 16-byte salt. Callers compare with a constant-time comparison.
+pub fn pin_tag(pin: str, salt: [u8]) -> Vec<u8> needs { Sodium } fails { CryptoError } {
+    let pw = std.bytes.of_str(pin)
+    argon2id(pw.view_of(), salt, PIN_OUT_BYTES, PIN_OPSLIMIT, PIN_MEMLIMIT)?
+}
+
+// Constant-time byte comparison for equal-length tags.
+pub fn constant_time_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let diff: u8 = 0u8
+    let i: u64 = 0
+    while i < a.len() {
+        diff |= a[i] ^ b[i]
+        i += 1
+    }
+    diff == 0u8
+}
+
+// Zero a byte buffer in place (Vec<u8>); used when discarding key material.
+pub fn wipe(mut buf: Vec<u8>) {
+    let i: u64 = 0
+    while i < buf.len() {
+        buf.items[i] = 0u8
+        i += 1
+    }
+}

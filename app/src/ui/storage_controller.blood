@@ -1,0 +1,64 @@
+namespace app.ui.storage_controller
+
+// Bridges the pure `AppState` to the encrypted `secure_store` document. The
+// shell calls this only when the keyring is available; otherwise the app runs
+// in volatile mode and never writes secrets to disk.
+
+fn clone_history(items: Vec<str>) -> Vec<str> {
+    let out = Vec.with_capacity<str>(app.domain.options.HISTORY_LIMIT)
+    let i: u64 = 0
+    while i < items.len() && out.len() < app.domain.options.HISTORY_LIMIT {
+        out.push(items[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// Builds the persisted document from live state. `saved_history` is used so a
+/// locked session does not overwrite the persisted history with an empty list.
+pub fn doc_from_state(s: app.AppState) -> app.platform.secure_store.StoreDoc {
+    let d = app.platform.secure_store.default_doc()
+    d.language = if s.lang == .En { "en" } else { "pt-BR" }
+    d.options = app.platform.secure_store.options_to_stored(s.options)
+    d.pin = if s.pin_record.is_empty() {
+        .None
+    } else {
+        .Some(s.pin_record.clone())
+    }
+    d.lockout_failed_attempts = s.lockout.failed_attempts
+    d.lockout_wall_deadline_ms = s.lockout.wall_deadline_ms
+    d.lockout_elapsed_deadline_ms = s.lockout.elapsed_deadline_ms
+    d.lockout_boot_count = s.lockout.boot_count
+    d.auto_clear_seconds = s.auto_clear_seconds
+    app.platform.secure_store.history_to_doc(mut d, s.saved_history)
+    d
+}
+
+/// Applies a decrypted store document to a fresh `AppState`. A stored PIN
+/// enables the lock and locks on launch; history stays in `saved_history` and
+/// is restored on successful unlock.
+pub fn apply_doc(mut s: app.AppState, doc: app.platform.secure_store.StoreDoc) {
+    s.set_language(if doc.language == "en" { .En } else { .PtBr })
+    s.set_options(app.platform.secure_store.stored_to_options(doc.options))
+    s.set_auto_clear_seconds(doc.auto_clear_seconds)
+    s.lockout = app.platform.secure_store.lockout_from_doc(doc)
+    s.pin_record = match doc.pin {
+        .Some(p) => p.clone(),
+        .None => ""
+    }
+    s.pin_enabled = !s.pin_record.is_empty()
+    let saved = clone_history(doc.history)
+    s.saved_history = move saved
+    let live = clone_history(doc.history)
+    s.history = move live
+    s.lock_on_launch()
+}
+
+pub fn save_state(path: str, key: [u8], s: app.AppState) -> bool needs { std.sys.Fs, app.platform.crypto_ffi.Sodium } {
+    let doc = doc_from_state(s)
+    app.platform.secure_store.save_file(path, doc, key)
+}
+
+pub fn load_state(path: str, key: [u8]) -> app.platform.secure_store.LoadResult needs { std.sys.Fs, app.platform.crypto_ffi.Sodium } {
+    app.platform.secure_store.load_file(path, key)
+}

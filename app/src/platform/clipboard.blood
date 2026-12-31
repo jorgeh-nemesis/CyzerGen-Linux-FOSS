@@ -1,0 +1,130 @@
+namespace app.platform.clipboard
+
+// Clipboard service with auto-clear, ported from Android `SecureClipboard.kt`.
+//
+// The service writes the copied secret, remembers only its SHA-256 digest and
+// schedules a clear after AUTO_CLEAR_DELAY_MS (45 s). Only the injected time
+// source decides when the timer fires; the UI calls `tick(now_ms)`.
+//
+// Clear rule (same as Android):
+//   - unreadable clipboard -> clear it (we cannot verify ownership, and leaving
+//     a secret behind is worse than clearing a later copy);
+//   - readable clipboard holding exactly our secret -> clear;
+//   - readable clipboard holding anything else or empty -> leave it alone.
+//
+// Wayland/X11 note: reading the clipboard while our window does not own the
+// selection may return stale/empty data depending on the compositor. The
+// policy is deliberately conservative (unreadable/empty -> clear only when we
+// still believe we own a pending copy). A new copy cancels and replaces the
+// previous timer. Clearing on app exit is best-effort: the platform may drop
+// the selection once the process exits, which also removes the secret.
+
+pub const AUTO_CLEAR_DELAY_MS: u64 = 45_000
+
+pub enum ClipboardRead {
+    Text(str),
+    Empty,
+    Unreadable,
+}
+
+// Platform clipboard backend, injected so tests use a fake and the UI wires
+// the `ui.Window` clipboard calls.
+pub service ClipboardIo {
+    fn write(text: str) -> bool;
+    fn read() -> ClipboardRead;
+    fn clear() -> bool;
+}
+
+// Pure ownership rule, mirroring Android `SecureClipboard.shouldClear`.
+pub fn should_clear(current: ClipboardRead, expected_digest: [u8]) -> bool needs { app.platform.crypto_ffi.Sodium } {
+    match current {
+        .Unreadable => true,
+        .Empty => false,
+        .Text(text) => {
+            let bytes = std.bytes.of_str(text)
+            let d = try {
+                app.platform.crypto_ffi.sha256(bytes.view_of())?
+            } catch {
+                _ => return false,
+            }
+            app.platform.crypto_ffi.constant_time_eq(d.view_of(), expected_digest)
+        }
+    }
+}
+
+pub fn digest_of(text: str) -> Vec<u8> needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    let bytes = std.bytes.of_str(text)
+    app.platform.crypto_ffi.sha256(bytes.view_of())?
+}
+
+pub struct ClipboardManager {
+    pub pending: bool = false
+    pub digest: Vec<u8> = Vec.new<u8>()
+    pub deadline_ms: u64 = 0
+}
+
+// Copies `text` and schedules the auto-clear. A new copy replaces any previous
+// timer. Returns false (and leaves the previous state unchanged) when the text
+// is empty or the backend refuses the write.
+pub fn copy(mut m: ClipboardManager, text: str, now_ms: u64) -> bool needs { ClipboardIo, app.platform.crypto_ffi.Sodium } {
+    if text.is_empty() {
+        return false
+    }
+    let d = try {
+        digest_of(text)?
+    } catch {
+        _ => return false,
+    }
+    if !ClipboardIo.write(text.clone()) {
+        return false
+    }
+    m.pending = true
+    m.digest = move d
+    m.deadline_ms = now_ms + AUTO_CLEAR_DELAY_MS
+    true
+}
+
+// Advances the timer. Returns true when the clipboard was cleared during this
+// call. Must be called from the UI clock/event loop.
+pub fn tick(mut m: ClipboardManager, now_ms: u64) -> bool needs { ClipboardIo, app.platform.crypto_ffi.Sodium } {
+    if !m.pending {
+        return false
+    }
+    if now_ms < m.deadline_ms {
+        return false
+    }
+    let current = ClipboardIo.read()
+    let expected = m.digest.clone()
+    m.pending = false
+    m.digest = Vec.new<u8>()
+    m.deadline_ms = 0
+    if should_clear(current, expected.view_of()) {
+        ClipboardIo.clear()
+    } else {
+        false
+    }
+}
+
+// Cancels a pending auto-clear without touching the clipboard (used on lock or
+// when the app no longer owns the secret). Best-effort clear-on-exit calls
+// `tick` with a deadline far in the future or `clear_now`.
+pub fn cancel(mut m: ClipboardManager) {
+    m.pending = false
+    m.digest = Vec.new<u8>()
+    m.deadline_ms = 0
+}
+
+// Immediate clear when the clipboard is still ours (lock/logout/exit).
+pub fn clear_now(mut m: ClipboardManager) -> bool needs { ClipboardIo, app.platform.crypto_ffi.Sodium } {
+    if !m.pending {
+        return false
+    }
+    let current = ClipboardIo.read()
+    let expected = m.digest.clone()
+    cancel(mut m)
+    if should_clear(current, expected.view_of()) {
+        ClipboardIo.clear()
+    } else {
+        false
+    }
+}

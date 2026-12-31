@@ -1,0 +1,22 @@
+# Local Blood toolchain/namespace wrapper (host-specific; README kept as record)
+/toolchain/*
+!/toolchain/README.md
+!/toolchain/VERSION
+
+# Build and packaging outputs
+/dist/
+/cyzer-gen
+/cyzer-gen-dev
+/cyzer-gen-preview
+*.rpm
+*.tar.gz
+*.sha256
+/shot-stage.png
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store
+
+# Runtime pid files
+*.pid

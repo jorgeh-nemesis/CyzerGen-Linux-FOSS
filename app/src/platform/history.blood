@@ -1,0 +1,56 @@
+namespace app.platform.history
+
+// Recent generated secrets, ported from Android `GeneratorViewModel`:
+// newest first, deduplicated only by keeping the newest copy of identical
+// adjacent results is NOT done in Android (duplicates are allowed), capped at
+// HISTORY_LIMIT, `clear` keeps the currently shown password if non-empty.
+//
+// Per ADR 0001 the history is session-only in v1 (Android also keeps it only
+// in the ViewModel, never persisted). Lock/logout calls `clear_all`.
+
+pub const HISTORY_LIMIT: u64 = 5
+
+pub struct SessionHistory {
+    pub items: Vec<str> = Vec.new<str>()
+}
+
+pub fn is_empty(h: SessionHistory) -> bool {
+    h.items.len() == 0
+}
+
+pub fn len(h: SessionHistory) -> u64 {
+    h.items.len()
+}
+
+pub fn record(mut h: SessionHistory, password: str) {
+    if password.is_empty() {
+        return
+    }
+    let next = Vec.with_capacity<str>(HISTORY_LIMIT)
+    next.push(password.clone())
+    let i: u64 = 0
+    while i < h.items.len() && next.len() < HISTORY_LIMIT {
+        next.push(h.items[i].clone())
+        i += 1
+    }
+    h.items = move next
+}
+
+pub fn clear_keeping_current(mut h: SessionHistory, current: str) {
+    let next = Vec.new<str>()
+    if !current.is_empty() {
+        next.push(current.clone())
+    }
+    h.items = move next
+}
+
+pub fn clear_all(mut h: SessionHistory) {
+    h.items.clear()
+}
+
+pub fn at(h: SessionHistory, index: u64) -> Option<str> {
+    if index >= h.items.len() {
+        return .None
+    }
+    .Some(h.items[index].clone())
+}

@@ -1,0 +1,91 @@
+namespace app.ui.lock_screen
+
+// Lock screen overlay shown whenever `AppState.locked` is true, restyled from
+// Android LockScreen: transparent overlay above the shell's `lock_ambient`
+// canvas and centered lock card, two-tone JetBrains Mono wordmark, 14dp dots,
+// Android keypad and Inter feedback line.
+
+/// Formats a lockout duration as m:ss, rounding up so the display never reads
+/// 0:00 while locked (mirrors Android `formatLockoutRemaining`).
+pub fn format_lockout_remaining(millis: u64) -> str {
+    let total_seconds = (millis + 999) / 1000
+    let minutes = total_seconds / 60
+    let seconds = total_seconds % 60
+    if seconds < 10 {
+        "${minutes}:0${seconds}"
+    } else {
+        "${minutes}:${seconds}"
+    }
+}
+
+/// Feedback line for the lock screen: validation failure, lockout countdown or
+/// the default PIN prompt.
+pub fn feedback_text(s: app.AppState) -> str {
+    if s.lockout_remaining_ms > 0 {
+        let template = app.i18n.text(s.lang, .LockTooManyAttempts)
+        let time = format_lockout_remaining(s.lockout_remaining_ms)
+        return std.text.replace(template, "%1$$s", time)
+    }
+    match s.pin_error {
+        .WrongPin | .Mismatch | .Short => app.i18n.text(s.lang, .LockDenied),
+        _ => app.i18n.text(s.lang, .LockPromptPin),
+    }
+}
+
+fn draw_dots(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let error = s.pin_error == .WrongPin
+    v.row("lock_dots", ui.Box { gap: app.ui.theme.SPACE_MD, justify: .Center }) { mut v =>
+        for i in 0..app.platform.pin_vault.MAX_PIN_LEN {
+            let filled = i < s.pin_input.len()
+            let color = if error {
+                p.danger
+            } else if filled {
+                p.accent
+            } else {
+                p.outline
+            }
+            let dot = v.style(ui.Style { bg: .Some(color), corners: .Circle })
+            v.col("lock_dot${i}", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot }, |mut _v| {})
+        }
+    }
+}
+
+fn draw_brand(p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let white_st = v.style(ui.Style { color: .Some(p.text_primary), font: app.ui.theme.font_wordmark() })
+    let accent_st = v.style(ui.Style { color: .Some(p.accent), font: app.ui.theme.font_wordmark() })
+    v.row("lock_brand", ui.Box { gap: 0.0, align: .Center, justify: .Center }) { mut v =>
+        v.text("brand_cyzer", "Cyzer", white_st)
+        v.text("brand_gen", "Gen", accent_st)
+    }
+}
+
+/// Main draw function for the lock overlay.
+pub fn draw(s: app.AppState, p: app.ui.theme.Palette, mut v: ui.View<app.ui.messages.Msg>) {
+    let scrim = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.all(app.ui.theme.SPACE_XL)
+    })
+    let feedback_color = if s.lockout_remaining_ms > 0 || s.pin_error == .WrongPin {
+        p.danger
+    } else {
+        p.text_secondary
+    }
+    let feedback_st = v.style(ui.Style {
+        color: .Some(feedback_color)
+        font: app.ui.theme.font_body()
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let primary = v.style(app.ui.theme.primary_button_style(p))
+    let can_continue = s.pin_input.len() >= app.platform.pin_vault.MIN_PIN_LEN && s.lockout_remaining_ms == 0
+    v.col("lock", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: app.ui.theme.SPACE_LG, style: scrim }) { mut v =>
+        draw_brand(p, mut v)
+        v.text("lock_feedback", feedback_text(s), feedback_st)
+        draw_dots(s, p, mut v)
+        app.ui.pin_wizard.draw_keypad(p, mut v)
+        if can_continue {
+            v.button_styled("lock_continue", app.i18n.text(s.lang, .BtnContinue), primary, .PinContinue)
+        }
+    }
+}

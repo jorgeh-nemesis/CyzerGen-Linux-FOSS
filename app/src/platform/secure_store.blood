@@ -1,0 +1,314 @@
+namespace app.platform.secure_store
+
+// Encrypted preferences and history store (see ADR 0001).
+//
+// Binary format (little-independent byte layout):
+//   magic[8]  = "CZYZST\0\1"  (version 1 in the last byte)
+//   nonce[24] = random per write
+//   ciphertext || tag[16]     = XChaCha20-Poly1305 over UTF-8 JSON
+//
+// AAD binds the blob to "cyzer-gen-store:v1". The key is a 32-byte key from
+// the Secret Service (`keyring.blood`); without it the store is not used and
+// the app runs in volatile mode.
+
+pub const FORMAT_VERSION: u8 = 1
+pub const MAGIC: [u8; 8] = [67u8, 90u8, 89u8, 90u8, 83u8, 84u8, 0u8, 1u8]
+pub const AAD_TEXT: str = "cyzer-gen-store:v1"
+pub const MAX_STORE_BYTES: u64 = 1_048_576
+
+@derive(std.Json)
+pub struct StoredOptions {
+    pub is_passphrase_mode: bool = false,
+    pub lower: bool = true,
+    pub upper: bool = true,
+    pub digits: bool = true,
+    pub symbols: bool = false,
+    pub exclude_similar: bool = true,
+    pub password_length: u64 = 16,
+    pub word_count: u64 = 5,
+    pub capitalize_words: bool = false,
+    pub use_url_safe_symbols: bool = false,
+}
+
+@derive(std.Json)
+pub struct StoreDoc {
+    pub version: u64,
+    pub language: str,
+    pub options: StoredOptions,
+    pub pin: Option<str>,
+    pub lockout_failed_attempts: u64,
+    pub lockout_wall_deadline_ms: u64,
+    pub lockout_elapsed_deadline_ms: u64,
+    pub lockout_boot_count: u64,
+    pub auto_clear_seconds: u64 = 45,
+    pub history: Vec<str>,
+}
+
+pub fn default_doc() -> StoreDoc {
+    StoreDoc {
+        version: 1,
+        language: "pt-BR",
+        options: StoredOptions {},
+        pin: .None,
+        lockout_failed_attempts: 0,
+        lockout_wall_deadline_ms: 0,
+        lockout_elapsed_deadline_ms: 0,
+        lockout_boot_count: 0,
+        auto_clear_seconds: 45,
+        history: Vec.new<str>(),
+    }
+}
+
+pub fn options_to_stored(o: app.domain.options.Options) -> StoredOptions {
+    StoredOptions {
+        is_passphrase_mode: o.is_passphrase_mode,
+        lower: o.lower,
+        upper: o.upper,
+        digits: o.digits,
+        symbols: o.symbols,
+        exclude_similar: o.exclude_similar,
+        password_length: o.password_length,
+        word_count: o.word_count,
+        capitalize_words: o.capitalize_words,
+        use_url_safe_symbols: o.use_url_safe_symbols,
+    }
+}
+
+pub fn stored_to_options(o: StoredOptions) -> app.domain.options.Options {
+    app.domain.options.Options {
+        is_passphrase_mode: o.is_passphrase_mode,
+        lower: o.lower,
+        upper: o.upper,
+        digits: o.digits,
+        symbols: o.symbols,
+        exclude_similar: o.exclude_similar,
+        password_length: o.password_length,
+        word_count: o.word_count,
+        capitalize_words: o.capitalize_words,
+        use_url_safe_symbols: o.use_url_safe_symbols,
+    }
+}
+
+pub fn lockout_into_doc(mut doc: StoreDoc, l: app.platform.lockout.LockoutStore) {
+    doc.lockout_failed_attempts = l.failed_attempts
+    doc.lockout_wall_deadline_ms = l.wall_deadline_ms
+    doc.lockout_elapsed_deadline_ms = l.elapsed_deadline_ms
+    doc.lockout_boot_count = l.boot_count
+}
+
+pub fn lockout_from_doc(doc: StoreDoc) -> app.platform.lockout.LockoutStore {
+    app.platform.lockout.LockoutStore {
+        failed_attempts: doc.lockout_failed_attempts,
+        wall_deadline_ms: doc.lockout_wall_deadline_ms,
+        elapsed_deadline_ms: doc.lockout_elapsed_deadline_ms,
+        boot_count: doc.lockout_boot_count,
+    }
+}
+
+pub fn history_to_doc(mut doc: StoreDoc, items: Vec<str>) {
+    let out = Vec.with_capacity<str>(app.domain.options.HISTORY_LIMIT)
+    let i: u64 = 0
+    while i < items.len() && out.len() < app.domain.options.HISTORY_LIMIT {
+        out.push(items[i].clone())
+        i += 1
+    }
+    doc.history = move out
+}
+
+// Encodes `json` into the versioned sealed blob with an explicit nonce (tests
+// use fixed nonces; production calls `encrypt_json`).
+pub fn encrypt_json_with_nonce(
+    json: str,
+    key: [u8],
+    nonce: [u8],
+) -> Vec<u8> needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    if key.len() != app.platform.crypto_ffi.KEY_BYTES || nonce.len() != app.platform.crypto_ffi.NONCE_BYTES {
+        fail app.platform.crypto_ffi.CryptoError.Param
+    }
+    let aad = std.bytes.of_str(AAD_TEXT)
+    let pt = std.bytes.of_str(json)
+    let ct = app.platform.crypto_ffi.aead_seal(key, nonce, aad.view_of(), pt.view_of())?
+    let out = Vec.with_capacity<u8>(8 + 24 + ct.len())
+    for b in MAGIC {
+        out.push(b)
+    }
+    for b in nonce {
+        out.push(b)
+    }
+    for b in ct.view_of() {
+        out.push(b)
+    }
+    out
+}
+
+pub fn encrypt_json(
+    json: str,
+    key: [u8],
+) -> Vec<u8> needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    let nonce = app.platform.crypto_ffi.random_bytes(app.platform.crypto_ffi.NONCE_BYTES)?
+    encrypt_json_with_nonce(json, key, nonce.view_of())?
+}
+
+pub enum OpenStatus {
+    Ok(str),
+    Corrupt,
+    AuthFailed,
+}
+
+pub fn decrypt_blob(blob: Vec<u8>, key: [u8]) -> OpenStatus needs { app.platform.crypto_ffi.Sodium } {
+    if blob.len() < 8 + 24 + 16 {
+        return OpenStatus.Corrupt
+    }
+    let i: u64 = 0
+    while i < 8 {
+        if blob.items[i] != MAGIC[i] {
+            return OpenStatus.Corrupt
+        }
+        i += 1
+    }
+    let nonce = blob.slice(8, 8 + 24)
+    let ct = blob.slice(8 + 24, blob.len())
+    let aad = std.bytes.of_str(AAD_TEXT)
+    let pt = try {
+        app.platform.crypto_ffi.aead_open(
+            key, nonce.view_of(), aad.view_of(), ct.view_of(),
+        )?
+    } catch {
+        app.platform.crypto_ffi.CryptoError.Auth => return OpenStatus.AuthFailed,
+        _ => return OpenStatus.Corrupt,
+    }
+    let text = try {
+        std.text.from_utf8(pt)?
+    } catch {
+        _ => return OpenStatus.Corrupt,
+    }
+    OpenStatus.Ok(text)
+}
+
+pub fn encode_doc(doc: StoreDoc, key: [u8], nonce: [u8]) -> Vec<u8> needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    let json = std.json.encode(doc)
+    encrypt_json_with_nonce(json, key, nonce)?
+}
+
+pub fn encode_doc_random(doc: StoreDoc, key: [u8]) -> Vec<u8> needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    let json = std.json.encode(doc)
+    encrypt_json(json, key)?
+}
+
+pub enum DecodeResult {
+    Ok(StoreDoc),
+    Corrupt,
+    AuthFailed,
+    UnsupportedVersion,
+}
+
+pub fn decode_blob(blob: Vec<u8>, key: [u8]) -> DecodeResult needs { app.platform.crypto_ffi.Sodium } {
+    let json = match decrypt_blob(blob, key) {
+        .Ok(s) => s,
+        .Corrupt => return DecodeResult.Corrupt,
+        .AuthFailed => return DecodeResult.AuthFailed,
+    }
+    let doc = try {
+        std.json.decode<StoreDoc>(json)?
+    } catch {
+        _ => return DecodeResult.Corrupt,
+    }
+    if doc.version != 1 {
+        return DecodeResult.UnsupportedVersion
+    }
+    DecodeResult.Ok(doc)
+}
+
+// Config path: $XDG_CONFIG_HOME/cyzer-gen/store.bin, or
+// $HOME/.config/cyzer-gen/store.bin. Falls back to "cyzer-gen/store.bin".
+pub fn default_path() -> str needs { std.sys.Env } {
+    let base = match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+        .Some(v) => v,
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => std.path.join(h, ".config"),
+            .None => ".",
+        },
+    }
+    std.path.join(std.path.join(base, "cyzer-gen"), "store.bin")
+}
+
+pub enum LoadResult {
+    Missing,
+    Ok(StoreDoc),
+    Corrupt,
+    AuthFailed,
+    UnsupportedVersion,
+}
+
+pub fn load_file(path: str, key: [u8]) -> LoadResult needs { std.sys.Fs, app.platform.crypto_ffi.Sodium } {
+    let exists = try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        _ => false,
+    }
+    if !exists {
+        return LoadResult.Missing
+    }
+    let bytes = try {
+        std.sys.Fs.read_regular_bounded(path, MAX_STORE_BYTES)?
+    } catch {
+        _ => return LoadResult.Corrupt,
+    }
+    let blob = Vec.with_capacity<u8>(bytes.len())
+    for b in bytes.view_of() {
+        blob.push(b)
+    }
+    match decode_blob(blob, key) {
+        .Ok(doc) => LoadResult.Ok(doc),
+        .Corrupt => LoadResult.Corrupt,
+        .AuthFailed => LoadResult.AuthFailed,
+        .UnsupportedVersion => LoadResult.UnsupportedVersion,
+    }
+}
+
+pub fn save_file(path: str, doc: StoreDoc, key: [u8]) -> bool needs { std.sys.Fs, app.platform.crypto_ffi.Sodium } {
+    let blob = try {
+        encode_doc_random(doc, key)?
+    } catch {
+        _ => return false,
+    }
+    // Best-effort parent directory creation (ignore "already exists").
+    let dir = parent_dir(path)
+    if !dir.is_empty() {
+        let _ = try {
+            std.sys.Fs.create_dir(dir)?
+        } catch {
+            _ => (),
+        }
+    }
+    try {
+        std.sys.Fs.write_atomic(path, blob.view_of())?
+    } catch {
+        _ => return false,
+    }
+    true
+}
+
+fn parent_dir(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        if path.byte(i - 1) == 47 {
+            return path[0..i - 1]
+        }
+        i -= 1
+    }
+    ""
+}
+
+// Renames a corrupt/tampered store aside so the app can start fresh without
+// silently overwriting evidence.
+pub fn quarantine(path: str) -> bool needs { std.sys.Fs } {
+    let target = "${path}.corrupt"
+    try {
+        std.sys.Fs.rename(path, target)?
+        true
+    } catch {
+        _ => false,
+    }
+}

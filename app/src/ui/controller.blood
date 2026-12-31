@@ -1,0 +1,123 @@
+namespace app.ui.controller
+
+// Actions that need platform services (randomness, clipboard, storage) rather
+// than being pure AppState edits. The shell routes messages here from its
+// `on` handler, which provides the concrete services.
+
+/// Generates a password or passphrase from the current options and records it
+/// in the app state (result, entropy, recent list). Returns false when the OS
+/// randomness source fails, leaving the state untouched.
+pub fn generate_current(mut s: app.AppState) -> bool needs { app.domain.password_generator.RandomSource } {
+    let o = s.options
+    if o.is_passphrase_mode {
+        let r = try {
+            app.domain.password_generator.generate_passphrase(
+                o.word_count,
+                app.domain.password_generator.DEFAULT_SEPARATOR,
+                o.capitalize_words,
+            )?
+        } catch {
+            std.os.Errno => return false,
+        }
+        let bits = match r.precomputed_entropy {
+            .Some(b) => b
+            .None => app.domain.entropy.passphrase_bits(r.pool_size, o.word_count)
+        }
+        s.record_generated(r.password, r.pool_size, bits)
+        return true
+    }
+    let r = try {
+        app.domain.password_generator.generate(
+            o.password_length,
+            o.lower,
+            o.upper,
+            o.digits,
+            o.symbols,
+            o.exclude_similar,
+            app.domain.options.symbols_pool(o),
+        )?
+    } catch {
+        std.os.Errno => return false,
+    }
+    let bits = match r.precomputed_entropy {
+        .Some(b) => b
+        .None => app.domain.entropy.calculate_bits(r.password, r.pool_size)
+    }
+    s.record_generated(r.password, r.pool_size, bits)
+    true
+}
+
+/// Copies the current secret through the platform clipboard manager and
+/// reports success. The caller shows the `Copied` notice on true.
+pub fn copy_current(
+    s: app.AppState,
+    mut clip: app.platform.clipboard.ClipboardManager,
+    now_ms: u64,
+) -> bool needs { app.platform.clipboard.ClipboardIo, app.platform.crypto_ffi.Sodium } {
+    app.platform.clipboard.copy(mut clip, s.generated_password, now_ms)
+}
+
+/// Current monotonic time in milliseconds for clipboard deadlines and UI ticks.
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000
+}
+
+/// Writes `text` to the live window clipboard and schedules the auto-clear using
+/// the configured settings timeout. Returns false when the window/clipboard is
+/// unavailable or the text is empty.
+pub fn copy_text_live(mut s: app.AppState, text: str, now: u64) -> bool needs { ui.WindowHost, app.platform.crypto_ffi.Sodium } {
+    if text.is_empty() || s.clipboard_host == 0 {
+        return false
+    }
+    let d = try {
+        app.platform.clipboard.digest_of(text)?
+    } catch {
+        _ => return false,
+    }
+    if !ui.engine.host_clipboard_write(s.clipboard_host, text.clone()) {
+        return false
+    }
+    s.clipboard.pending = true
+    s.clipboard.digest = move d
+    s.clipboard.deadline_ms = now + s.auto_clear_seconds * 1000
+    true
+}
+
+fn read_live_clipboard(host: u64) -> app.platform.clipboard.ClipboardRead needs { ui.WindowHost } {
+    match ui.engine.host_clipboard_read(host) {
+        .Some(text) => .Text(text)
+        .None => .Unreadable,
+    }
+}
+
+/// Auto-clear tick: called periodically from the event loop; clears the
+/// clipboard when the deadline elapsed and the clipboard still holds our secret.
+pub fn tick_clipboard_live(mut s: app.AppState, now: u64) needs { ui.WindowHost, app.platform.crypto_ffi.Sodium } {
+    if !s.clipboard.pending || now < s.clipboard.deadline_ms {
+        return
+    }
+    if s.clipboard_host != 0 {
+        let current = read_live_clipboard(s.clipboard_host)
+        let expected = s.clipboard.digest.clone()
+        if app.platform.clipboard.should_clear(current, expected.view_of()) {
+            let _ = ui.engine.host_clipboard_write(s.clipboard_host, "")
+            s.show_notice(.ClipboardCleared)
+        }
+    }
+    app.platform.clipboard.cancel(mut s.clipboard)
+}
+
+/// Best-effort clear when locking or quitting.
+pub fn clear_clipboard_live(mut s: app.AppState) needs { ui.WindowHost, app.platform.crypto_ffi.Sodium } {
+    if !s.clipboard.pending {
+        return
+    }
+    if s.clipboard_host != 0 {
+        let current = read_live_clipboard(s.clipboard_host)
+        let expected = s.clipboard.digest.clone()
+        if app.platform.clipboard.should_clear(current, expected.view_of()) {
+            let _ = ui.engine.host_clipboard_write(s.clipboard_host, "")
+        }
+    }
+    app.platform.clipboard.cancel(mut s.clipboard)
+}

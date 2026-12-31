@@ -1,0 +1,16 @@
+namespace app
+
+// Desktop entry point for Cyzer Gen for Linux. The shell owns the window,
+// navigation and screens; `shell.run` provides the UI host, OS randomness and
+// the OS syscalls the generator needs. No network capability is declared.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { app.platform.crypto_ffi.Sodium } {
+            provide { app.platform.keyring.Keyring.Live } {
+                provide { ui.WindowHost } {
+                    app.ui.shell.run()
+                }
+            }
+        }
+    }
+}

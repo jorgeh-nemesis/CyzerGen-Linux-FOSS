@@ -1,0 +1,187 @@
+namespace app.platform.pin_vault
+
+// PIN rules and PIN verifier format.
+//
+// Rules (matches Android PIN setup constraints): 4 to 6 ASCII digits, nothing
+// else. Verifier: Argon2id13 over the PIN with a fresh 16-byte random salt,
+// stored as a versioned textual record so parameters can evolve:
+//
+//   v1:<opslimit>:<memlimit>:<out_len>:<salt_hex>:<tag_hex>
+//
+// Verification uses the parameters stored in the record (parameter-change
+// handling), and compares the derived tag in constant time. Malformed records
+// fail closed and never verify.
+
+pub const MIN_PIN_LEN: u64 = 4
+pub const MAX_PIN_LEN: u64 = 6
+pub const PIN_VERSION: str = "v1"
+
+@derive(Copy, Eq)
+pub enum PinCheck {
+    Ok,
+    TooShort,
+    TooLong,
+    NonDigit,
+}
+
+@derive(Copy, Eq)
+pub enum PinVerify {
+    Ok,
+    Wrong,
+    Malformed,
+}
+
+pub fn check_pin(pin: str) -> PinCheck {
+    if pin.len() < MIN_PIN_LEN {
+        return .TooShort
+    }
+    if pin.len() > MAX_PIN_LEN {
+        return .TooLong
+    }
+    let i: u64 = 0
+    while i < pin.len() {
+        let b = pin.byte(i)
+        if b < 48 || b > 57 {
+            return .NonDigit
+        }
+        i += 1
+    }
+    .Ok
+}
+
+pub fn pin_is_valid(pin: str) -> bool {
+    check_pin(pin) is PinCheck.Ok
+}
+
+fn hex_of(bytes: Vec<u8>) -> str {
+    std.enc.hex_str(bytes.view_of())
+}
+
+fn decode_hex(s: str, expected_len: u64) -> Option<Vec<u8>> {
+    if s.len() != expected_len * 2 {
+        return .None
+    }
+    let out = Vec.with_capacity<u8>(expected_len)
+    let n = try {
+        out.push_hex_decoded(s)?
+    } catch {
+        std.Malformed => return .None,
+    }
+    if n != expected_len {
+        return .None
+    }
+    .Some(out)
+}
+
+// Creates a verifier record with explicit parameters. Production code calls
+// `create_pin` (uses PIN_OPSLIMIT/PIN_MEMLIMIT/PIN_OUT_BYTES).
+pub fn create_pin_with_params(
+    pin: str,
+    opslimit: u64,
+    memlimit: u64,
+    out_len: u64,
+) -> str needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    let salt = app.platform.crypto_ffi.random_bytes(app.platform.crypto_ffi.SALT_BYTES)?
+    let pw = std.bytes.of_str(pin)
+    let tag = app.platform.crypto_ffi.argon2id(pw.view_of(), salt.view_of(), out_len, opslimit, memlimit)?
+    let rec = PIN_VERSION
+    rec.push(":")
+    rec.push("${opslimit}")
+    rec.push(":")
+    rec.push("${memlimit}")
+    rec.push(":")
+    rec.push("${out_len}")
+    rec.push(":")
+    rec.push(hex_of(salt))
+    rec.push(":")
+    rec.push(hex_of(tag))
+    rec
+}
+
+// Creates a verifier record with the current production parameters.
+// The caller must have validated `pin` with `check_pin` first.
+pub fn create_pin(pin: str) -> str needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    create_pin_with_params(
+        pin,
+        app.platform.crypto_ffi.PIN_OPSLIMIT,
+        app.platform.crypto_ffi.PIN_MEMLIMIT,
+        app.platform.crypto_ffi.PIN_OUT_BYTES,
+    )?
+}
+
+// True when a record was created with parameters older than the current ones
+// and should be re-hashed after the next successful verification.
+pub fn needs_rehash(record: str) -> bool {
+    match parse_record(record) {
+        .Some(p) => p.opslimit != app.platform.crypto_ffi.PIN_OPSLIMIT
+            || p.memlimit != app.platform.crypto_ffi.PIN_MEMLIMIT
+            || p.out_len != app.platform.crypto_ffi.PIN_OUT_BYTES,
+        .None => true,
+    }
+}
+
+struct ParsedRecord {
+    opslimit: u64
+    memlimit: u64
+    out_len: u64
+    salt: Vec<u8>
+    tag: Vec<u8>
+}
+
+fn parse_record(record: str) -> Option<ParsedRecord> {
+    let fields = record.split(":")
+    if fields.len() != 6 {
+        return .None
+    }
+    if fields[0] != PIN_VERSION {
+        return .None
+    }
+    let ops = std.num.parse_u64(fields[1]) ?? 0
+    let mem = std.num.parse_u64(fields[2]) ?? 0
+    let out_len = std.num.parse_u64(fields[3]) ?? 0
+    if ops == 0 || mem == 0 || out_len < 16 || out_len > 64 {
+        return .None
+    }
+    let salt = match decode_hex(fields[4], app.platform.crypto_ffi.SALT_BYTES) {
+        .Some(s) => s,
+        .None => return .None,
+    }
+    let tag = match decode_hex(fields[5], out_len) {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    .Some(ParsedRecord { opslimit: ops, memlimit: mem, out_len, salt, tag })
+}
+
+// Verifies `pin` against a stored record. Any malformed or unknown version
+// record returns `.Malformed` (fail closed).
+pub fn verify_pin(pin: str, record: str) -> PinVerify needs { app.platform.crypto_ffi.Sodium } {
+    let parsed = match parse_record(record) {
+        .Some(p) => p,
+        .None => return .Malformed,
+    }
+    let pw = std.bytes.of_str(pin)
+    let maybe = try {
+        app.platform.crypto_ffi.argon2id(
+            pw.view_of(), parsed.salt.view_of(), parsed.out_len, parsed.opslimit, parsed.memlimit,
+        )?
+    } catch {
+        _ => return .Malformed,
+    }
+    let calc = maybe
+    if app.platform.crypto_ffi.constant_time_eq(calc.view_of(), parsed.tag.view_of()) {
+        .Ok
+    } else {
+        .Wrong
+    }
+}
+
+// Re-hash after successful verification when parameters changed. Returns the
+// original record when still current.
+pub fn refresh_if_needed(pin: str, record: str) -> str needs { app.platform.crypto_ffi.Sodium } fails { app.platform.crypto_ffi.CryptoError } {
+    if needs_rehash(record) {
+        create_pin(pin)?
+    } else {
+        record.clone()
+    }
+}

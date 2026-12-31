@@ -1,0 +1,893 @@
+{
+  "source": "Android Cyzer Gen 1.4.0 (Kotlin domain + GeneratorViewModel + LockoutPolicy)",
+  "generator": "tools/generate_fixtures.py",
+  "pool_cases": [
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 0,
+      "pool": ""
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 0,
+      "pool": ""
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 0,
+      "pool": ""
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 0,
+      "pool": ""
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 26,
+      "pool": "!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 4,
+      "pool": "-._~"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 26,
+      "pool": "!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 4,
+      "pool": "-._~"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 10,
+      "pool": "0123456789"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 10,
+      "pool": "0123456789"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 8,
+      "pool": "23456789"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 8,
+      "pool": "23456789"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 36,
+      "pool": "0123456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 14,
+      "pool": "0123456789-._~"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 34,
+      "pool": "23456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 12,
+      "pool": "23456789-._~"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 26,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 26,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 24,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 24,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 52,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 30,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ-._~"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 50,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 28,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ-._~"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 36,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 36,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 32,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ23456789"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 32,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ23456789"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 62,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 40,
+      "pool": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 58,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ23456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": false,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 36,
+      "pool": "ABCDEFGHIJKMNPQRSTUVWXYZ23456789-._~"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 26,
+      "pool": "abcdefghijklmnopqrstuvwxyz"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 26,
+      "pool": "abcdefghijklmnopqrstuvwxyz"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 23,
+      "pool": "abcdefghjkmnpqrstuvwxyz"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 23,
+      "pool": "abcdefghjkmnpqrstuvwxyz"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 52,
+      "pool": "abcdefghijklmnopqrstuvwxyz!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 30,
+      "pool": "abcdefghijklmnopqrstuvwxyz-._~"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 49,
+      "pool": "abcdefghjkmnpqrstuvwxyz!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 27,
+      "pool": "abcdefghjkmnpqrstuvwxyz-._~"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 36,
+      "pool": "abcdefghijklmnopqrstuvwxyz0123456789"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 36,
+      "pool": "abcdefghijklmnopqrstuvwxyz0123456789"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 31,
+      "pool": "abcdefghjkmnpqrstuvwxyz23456789"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 31,
+      "pool": "abcdefghjkmnpqrstuvwxyz23456789"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 62,
+      "pool": "abcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 40,
+      "pool": "abcdefghijklmnopqrstuvwxyz0123456789-._~"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 57,
+      "pool": "abcdefghjkmnpqrstuvwxyz23456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": false,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 35,
+      "pool": "abcdefghjkmnpqrstuvwxyz23456789-._~"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 52,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 52,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 47,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 47,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 78,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 56,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._~"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 73,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": false,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 51,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ-._~"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 62,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 62,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 55,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ23456789"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 55,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ23456789"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "symbols",
+      "size": 88,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": false,
+      "symbols_pool": "url_safe_symbols",
+      "size": 66,
+      "pool": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "symbols",
+      "size": 81,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ23456789!@#$%^&*()_+-=[]{}|;:,.<>?"
+    },
+    {
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "symbols_pool": "url_safe_symbols",
+      "size": 59,
+      "pool": "abcdefghjkmnpqrstuvwxyzABCDEFGHIJKMNPQRSTUVWXYZ23456789-._~"
+    }
+  ],
+  "entropy_cases": [
+    {
+      "length": 0,
+      "char_set_size": 95,
+      "bits": 0.0,
+      "strength": "WEAK"
+    },
+    {
+      "length": 16,
+      "char_set_size": 95,
+      "bits": 105.11768973329517,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "length": 16,
+      "char_set_size": 55,
+      "bits": 92.50175541639456,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "length": 24,
+      "char_set_size": 88,
+      "bits": 155.02635884729514,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "length": 6,
+      "char_set_size": 10,
+      "bits": 19.931568569324174,
+      "strength": "WEAK"
+    },
+    {
+      "length": 1,
+      "char_set_size": 10,
+      "bits": 3.321928094887362,
+      "strength": "WEAK"
+    },
+    {
+      "length": 32,
+      "char_set_size": 59,
+      "bits": 188.24457757957893,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "length": 5,
+      "char_set_size": 0,
+      "bits": 0.0,
+      "strength": "WEAK"
+    }
+  ],
+  "strength_thresholds": [
+    {
+      "entropy": 0.0,
+      "strength": "WEAK"
+    },
+    {
+      "entropy": 39.999,
+      "strength": "WEAK"
+    },
+    {
+      "entropy": 40.0,
+      "strength": "FAIR"
+    },
+    {
+      "entropy": 59.999,
+      "strength": "FAIR"
+    },
+    {
+      "entropy": 60.0,
+      "strength": "STRONG"
+    },
+    {
+      "entropy": 79.999,
+      "strength": "STRONG"
+    },
+    {
+      "entropy": 80.0,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "entropy": 85.0,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "entropy": 200.0,
+      "strength": "VERY_STRONG"
+    }
+  ],
+  "passphrase_cases": [
+    {
+      "word_count": 0,
+      "bits": 0.0,
+      "strength": "WEAK"
+    },
+    {
+      "word_count": 1,
+      "bits": 11.003517912108602,
+      "strength": "WEAK"
+    },
+    {
+      "word_count": 3,
+      "bits": 33.010553736325804,
+      "strength": "WEAK"
+    },
+    {
+      "word_count": 4,
+      "bits": 44.01407164843441,
+      "strength": "FAIR"
+    },
+    {
+      "word_count": 5,
+      "bits": 55.017589560543016,
+      "strength": "FAIR"
+    },
+    {
+      "word_count": 6,
+      "bits": 66.02110747265161,
+      "strength": "STRONG"
+    },
+    {
+      "word_count": 8,
+      "bits": 88.02814329686882,
+      "strength": "VERY_STRONG"
+    },
+    {
+      "word_count": 10,
+      "bits": 110.03517912108603,
+      "strength": "VERY_STRONG"
+    }
+  ],
+  "presets": {
+    "NIST_STRONG": {
+      "is_passphrase_mode": false,
+      "password_length": 24,
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "use_url_safe_symbols": false
+    },
+    "MEMORABLE": {
+      "is_passphrase_mode": true,
+      "password_length": 16,
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": true,
+      "use_url_safe_symbols": false,
+      "word_count": 5,
+      "capitalize_words": true
+    },
+    "PIN_ONLY": {
+      "is_passphrase_mode": false,
+      "password_length": 6,
+      "lower": false,
+      "upper": false,
+      "digits": true,
+      "symbols": false,
+      "exclude_similar": false,
+      "use_url_safe_symbols": false
+    },
+    "URL_SAFE": {
+      "is_passphrase_mode": false,
+      "password_length": 16,
+      "lower": true,
+      "upper": true,
+      "digits": true,
+      "symbols": true,
+      "exclude_similar": true,
+      "use_url_safe_symbols": true
+    }
+  },
+  "word_list": {
+    "count": 2053,
+    "first": "abandon",
+    "last": "zoo",
+    "sample": [
+      "abandon",
+      "ability",
+      "able",
+      "absorb",
+      "dinosaur",
+      "language",
+      "zoo"
+    ]
+  },
+  "lockout": {
+    "attempts_before_lockout": 5,
+    "base_delay_ms": 30000,
+    "max_delay_ms": 1800000,
+    "delays": [
+      {
+        "attempts": 1,
+        "delay_ms": 0
+      },
+      {
+        "attempts": 2,
+        "delay_ms": 0
+      },
+      {
+        "attempts": 3,
+        "delay_ms": 0
+      },
+      {
+        "attempts": 4,
+        "delay_ms": 0
+      },
+      {
+        "attempts": 5,
+        "delay_ms": 30000
+      },
+      {
+        "attempts": 6,
+        "delay_ms": 60000
+      },
+      {
+        "attempts": 7,
+        "delay_ms": 120000
+      },
+      {
+        "attempts": 8,
+        "delay_ms": 240000
+      },
+      {
+        "attempts": 9,
+        "delay_ms": 480000
+      },
+      {
+        "attempts": 10,
+        "delay_ms": 960000
+      },
+      {
+        "attempts": 11,
+        "delay_ms": 1800000
+      },
+      {
+        "attempts": 12,
+        "delay_ms": 1800000
+      },
+      {
+        "attempts": 40,
+        "delay_ms": 1800000
+      }
+    ]
+  }
+}

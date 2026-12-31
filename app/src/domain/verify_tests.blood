@@ -1,0 +1,226 @@
+namespace app.domain.verify_tests
+
+// Property tests for the generator invariants using `pkg/verify`.
+// `SeededRandom` lets each property trial reproduce a fresh RNG stream from the
+// trial tape, while the test still checks only pure output invariants.
+
+struct RngState {
+    value: u64
+}
+
+service RngControl {
+    fn seed(v: u64);
+}
+
+layer SeededRandom: app.domain.password_generator.RandomSource, RngControl {
+    let state: std.sync.Shared<std.sync.Mutex<RngState>> =
+        std.sync.Shared.new_mutex<RngState>(RngState { value: 1 })
+
+    fn seed(v: u64) {
+        std.sync.Shared.with_mutex<RngState, ()>(state) { mut d =>
+            d.value = (v % 2147483647) + 1
+        }
+    }
+
+    fn draw_below(n: u64) -> u64 fails { std.os.Errno } {
+        if n <= 1 {
+            return 0
+        }
+        std.sync.Shared.with_mutex<RngState, u64>(state) { mut d =>
+            d.value = (d.value * 1103515245 + 12345) % 2147483648
+            (d.value / 65536) % n
+        }
+    }
+}
+
+fn contains_any(s: str, allowed: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let j: u64 = 0
+        while j < allowed.len() {
+            if allowed.byte(j) == b {
+                return true
+            }
+            j += 1
+        }
+        i += 1
+    }
+    false
+}
+
+fn all_in_pool(s: str, pool: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let found = false
+        let j: u64 = 0
+        while j < pool.len() {
+            if pool.byte(j) == b {
+                found = true
+                break
+            }
+            j += 1
+        }
+        if !found {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn enabled_count(use_lower: bool, use_upper: bool, use_digits: bool, use_symbols: bool) -> u64 {
+    let n: u64 = 0
+    if use_lower { n += 1 }
+    if use_upper { n += 1 }
+    if use_digits { n += 1 }
+    if use_symbols { n += 1 }
+    n
+}
+
+fn password_invariants(
+    r: app.domain.password_generator.GenerationResult,
+    length: u64,
+    use_lower: bool,
+    use_upper: bool,
+    use_digits: bool,
+    use_symbols: bool,
+    exclude_similar: bool,
+    symbols_pool: str,
+) -> bool {
+    let classes = enabled_count(use_lower, use_upper, use_digits, use_symbols)
+    if classes == 0 {
+        // No character class enabled is an explicit "generate nothing" input.
+        return r.password.len() == 0 && r.pool_size == 0
+    }
+    let pool = app.domain.character_pools.pool_string(
+        use_lower, use_upper, use_digits, use_symbols, exclude_similar, symbols_pool,
+    )
+    if r.password.len() != length || r.pool_size != pool.len() {
+        return false
+    }
+    if !all_in_pool(r.password, pool) {
+        return false
+    }
+    if exclude_similar && contains_any(r.password, app.domain.character_pools.SIMILAR) {
+        return false
+    }
+    if length >= classes {
+        if use_lower {
+            let lower = app.domain.character_pools.clean_class_pool(app.domain.character_pools.LOWER, exclude_similar)
+            if !contains_any(r.password, lower) { return false }
+        }
+        if use_upper {
+            let upper = app.domain.character_pools.clean_class_pool(app.domain.character_pools.UPPER, exclude_similar)
+            if !contains_any(r.password, upper) { return false }
+        }
+        if use_digits {
+            let digits = app.domain.character_pools.clean_class_pool(app.domain.character_pools.DIGITS, exclude_similar)
+            if !contains_any(r.password, digits) { return false }
+        }
+        if use_symbols {
+            if !contains_any(r.password, symbols_pool) { return false }
+        }
+    }
+    true
+}
+
+fn ascii_lower(word: str) -> str {
+    let out = Vec.new<u8>()
+    let i: u64 = 0
+    while i < word.len() {
+        let b = word.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push(b + 32)
+        } else {
+            out.push(b)
+        }
+        i += 1
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+fn in_word_list(word: str) -> bool {
+    for i in 0..app.domain.word_list.WORD_COUNT {
+        if app.domain.word_list.WORDS[i] == word {
+            return true
+        }
+    }
+    false
+}
+
+fn passphrase_invariants(value: str, word_count: u64, separator: str, capitalize: bool) -> bool {
+    let parts = value.split(separator)
+    if parts.len() != word_count {
+        return false
+    }
+    for w in parts {
+        if w.len() == 0 {
+            return false
+        }
+        if capitalize {
+            let first = w.byte(0)
+            if first < 65 || first > 90 {
+                return false
+            }
+        }
+        if !in_word_list(ascii_lower(w)) {
+            return false
+        }
+    }
+    true
+}
+
+test "verify generator invariants across random options" {
+    provide { SeededRandom } {
+        verify.property(name: "generator_invariants", seed: 424242, trials: 200, shrink_replays: 512) { mut t =>
+            let length = t.uint_span(1, 128)
+            let use_lower = t.pick(2) == 0
+            let use_upper = t.pick(2) == 0
+            let use_digits = t.pick(2) == 0
+            let use_symbols = t.pick(2) == 0
+            let exclude_similar = t.pick(2) == 0
+            let url_safe = t.pick(2) == 0
+            let seed_value = std.Draw.draw<u64>(mut t)
+            let symbols_pool = if url_safe {
+                app.domain.character_pools.URL_SAFE_SYMBOLS
+            } else {
+                app.domain.character_pools.SYMBOLS
+            }
+            let ok = try {
+                RngControl.seed(seed_value)
+                let r = app.domain.password_generator.generate(
+                    length, use_lower, use_upper, use_digits, use_symbols, exclude_similar, symbols_pool,
+                )?
+                password_invariants(
+                    r, length, use_lower, use_upper, use_digits, use_symbols, exclude_similar, symbols_pool,
+                )
+            } catch {
+                _ => false
+            }
+            ok
+        }
+    }
+}
+
+test "verify passphrase invariants across random options" {
+    provide { SeededRandom } {
+        verify.property(name: "passphrase_invariants", seed: 98765, trials: 120, shrink_replays: 512) { mut t =>
+            let word_count = t.uint_span(1, 16)
+            let capitalize = t.pick(2) == 0
+            let sep_code = t.uint_span(0, 2)
+            let separator = if sep_code == 0 { "-" } else if sep_code == 1 { "." } else { "_" }
+            let seed_value = std.Draw.draw<u64>(mut t)
+            let ok = try {
+                RngControl.seed(seed_value)
+                let r = app.domain.password_generator.generate_passphrase(word_count, separator, capitalize)?
+                r.pool_size == app.domain.word_list.WORD_COUNT
+                    && passphrase_invariants(r.password, word_count, separator, capitalize)
+            } catch {
+                _ => false
+            }
+            ok
+        }
+    }
+}

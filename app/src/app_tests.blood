@@ -1,0 +1,130 @@
+namespace app
+
+test "initial state: generator tab, PT-BR default, unlocked, default options" {
+    let s = initial()
+    assert s.tab == .Generator
+    assert s.lang == .PtBr
+    assert !s.locked
+    assert !s.pin_enabled
+    assert s.generated_password == ""
+    assert s.history.len() == 0
+    assert s.notice == .None
+    assert s.preview_entropy > 40.0
+}
+
+test "tab and language navigation" {
+    let s = initial()
+    s.select_tab(.Nist)
+    assert s.tab == .Nist
+    s.select_tab(.History)
+    assert s.tab == .History
+    s.select_tab(.Settings)
+    assert s.tab == .Settings
+    s.set_language(.En)
+    assert s.lang == .En
+    s.set_language(.PtBr)
+    assert s.lang == .PtBr
+}
+
+test "notices are transient and sequenced" {
+    let s = initial()
+    s.show_notice(.Copied)
+    assert s.notice == .Copied
+    assert s.notice_seq == 1
+    s.clear_notice()
+    assert s.notice == .None
+    s.show_notice(.HistoryCleared)
+    assert s.notice_seq == 2
+}
+
+test "lock wipes session secrets and requires PIN" {
+    let s = initial()
+    s.record_generated("secret", 55, 60.0)
+    s.lock_session()
+    // PIN not enabled: lock is a no-op.
+    assert !s.locked
+    assert s.generated_password == "secret"
+    s.enable_pin()
+    assert s.pin_enabled && !s.locked
+    s.lock_session()
+    assert s.locked
+    assert s.generated_password == ""
+    assert s.history.len() == 0
+    s.unlock_session(false)
+    assert s.locked
+    s.unlock_session(true)
+    assert !s.locked
+    s.disable_pin()
+    assert !s.pin_enabled
+    assert s.notice == .PinDisabled
+}
+
+test "presets update options and preview entropy" {
+    let s = initial()
+    s.apply_preset(.Memorable)
+    assert s.options.is_passphrase_mode
+    assert s.options.word_count == 5
+    assert s.options.capitalize_words
+    // 5 words * log2(2053) ~= 54.99 bits
+    assert s.preview_entropy > 54.0 && s.preview_entropy < 56.0
+    s.apply_preset(.PinOnly)
+    assert !s.options.is_passphrase_mode
+    assert s.options.password_length == 6
+    assert s.preview_entropy > 19.0 && s.preview_entropy < 21.0
+    s.apply_preset(.UrlSafe)
+    assert s.options.use_url_safe_symbols
+    assert s.options.symbols
+    assert s.preview_entropy > 90.0
+    s.apply_preset(.NistStrong)
+    assert s.options.password_length == 24
+    assert !s.options.symbols
+    assert s.preview_entropy > 125.0
+}
+
+test "cannot disable the last enabled character set" {
+    let s = initial()
+    assert s.set_character_set(.Symbols, true)
+    assert s.options.symbols
+    assert s.set_character_set(.Lower, false)
+    assert s.set_character_set(.Upper, false)
+    assert s.set_character_set(.Digits, false)
+    // Symbols is the only one left.
+    assert !s.set_character_set(.Symbols, false)
+    assert s.options.symbols
+    assert s.set_character_set(.Symbols, true)
+    assert !s.set_character_set(.Symbols, false)
+    // Enabling a disabled set works.
+    assert s.set_character_set(.Lower, true)
+    assert s.options.lower
+}
+
+test "option edits clamp bounds" {
+    let s = initial()
+    s.set_password_length(0)
+    assert s.options.password_length == app.domain.options.MIN_PASSWORD_LENGTH
+    s.set_password_length(9999)
+    assert s.options.password_length == app.domain.options.MAX_PASSWORD_LENGTH
+    s.set_word_count(0)
+    assert s.options.word_count == app.domain.options.MIN_WORD_COUNT
+    s.set_word_count(99)
+    assert s.options.word_count == app.domain.options.MAX_WORD_COUNT
+}
+
+test "generated secrets feed history newest first capped at five" {
+    let s = initial()
+    for i in 1..=7 {
+        let pw = "pw$i"
+        s.record_generated(pw, 55, 10.0)
+    }
+    assert s.generated_password == "pw7"
+    assert s.history.len() == 5
+    assert s.history[0] == "pw7"
+    assert s.history[4] == "pw3"
+    s.clear_history()
+    assert s.history.len() == 1
+    assert s.history[0] == "pw7"
+    assert s.notice == .HistoryCleared
+    s.reset_session()
+    assert s.generated_password == ""
+    assert s.history.len() == 0
+}

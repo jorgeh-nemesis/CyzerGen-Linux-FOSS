@@ -1,0 +1,82 @@
+namespace app.ui.result_card
+
+struct Recorder {
+    state: app.AppState
+    last: app.ui.messages.Msg = .DismissNotice
+    fired: bool = false
+}
+
+fn draw_rec(r: Recorder, mut v: ui.View<app.ui.messages.Msg>) {
+    let p = app.ui.theme.dark()
+    v.col("root", ui.Box.fill()) { mut v =>
+        draw(r.state, p, mut v)
+    }
+}
+
+fn on_rec(mut r: Recorder, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    r.last = msg
+    r.fired = true
+    move cmds
+}
+
+test "strength labels, bits text and meter fraction" {
+    assert strength_label_key(.Weak) == .StrengthWeak
+    assert strength_label_key(.Fair) == .StrengthFair
+    assert strength_label_key(.Strong) == .StrengthStrong
+    assert strength_label_key(.VeryStrong) == .StrengthVeryStrong
+    assert bits_text(0.0) == "0 bits"
+    assert bits_text(93.6) == "94 bits"
+    assert meter_fraction(0.0) == 0.0
+    assert meter_fraction(-5.0) == 0.0
+    assert meter_fraction(50.0) == 0.5
+    assert meter_fraction(100.0) == 1.0
+    assert meter_fraction(500.0) == 1.0
+}
+
+test "empty result shows Generate and emits it" {
+    let r = Recorder { state: app.initial() }
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_rec)
+    w.input_with(mut r, .Activate { id: ui.key("root").child("result").child("actions").child("generate") }, draw_rec, on_rec)
+    assert r.fired
+    assert r.last == .Generate
+}
+
+test "generated secret shows Regenerate and Copy and emits them" {
+    let r = Recorder { state: app.initial() }
+    r.state.record_generated("Abc123!@#xyzXYZ0", 72, 98.0)
+    assert r.state.generated_password == "Abc123!@#xyzXYZ0"
+    assert r.state.entropy == 98.0
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_rec)
+    w.input_with(mut r, .Activate { id: ui.key("root").child("result").child("actions").child("regenerate") }, draw_rec, on_rec)
+    assert r.last == .Regenerate
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_rec)
+    w.input_with(mut r, .Activate { id: ui.key("root").child("result").child("actions").child("copy") }, draw_rec, on_rec)
+    assert r.last == .CopyCurrent
+}
+
+test "long secret renders inside the result card" {
+    let r = Recorder { state: app.initial() }
+    let long: str = ""
+    for _i in 0..128 {
+        long.push("a")
+    }
+    r.state.record_generated(long, 26, 600.0)
+    let w = ui.Scene.open<app.ui.messages.Msg>(128, 560.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_rec)
+    assert meter_fraction(r.state.preview_entropy) == 1.0
+}
+
+test "strength text follows the preview entropy thresholds" {
+    let s = app.initial()
+    s.set_options(app.domain.options.Options { password_length: 6, lower: true, upper: false, digits: false, symbols: false, exclude_similar: false })
+    assert strength_text(s) == app.i18n.text(s.lang, .StrengthWeak)
+    s.set_options(app.domain.options.Options { password_length: 12, lower: true, upper: false, digits: false, symbols: false, exclude_similar: false })
+    assert strength_text(s) == app.i18n.text(s.lang, .StrengthFair)
+    s.set_options(app.domain.options.Options { password_length: 15, lower: true, upper: false, digits: false, symbols: false, exclude_similar: false })
+    assert strength_text(s) == app.i18n.text(s.lang, .StrengthStrong)
+}

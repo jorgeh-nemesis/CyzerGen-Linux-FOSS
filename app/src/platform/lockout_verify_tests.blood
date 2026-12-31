@@ -1,0 +1,43 @@
+namespace app.platform.lockout
+
+// Property tests for the lockout policy: monotone delay schedule and a
+// remaining-time countdown that never increases and always reaches zero.
+
+test "verify lockout delay is monotone and bounded" {
+    verify.property(name: "lockout_delay_monotone", seed: 1337, trials: 300, shrink_replays: 512) { mut t =>
+        let a = t.uint_span(0, 100)
+        let step = t.uint_span(0, 50)
+        let b = a + step
+        let da = delay_for_attempts(a)
+        let db = delay_for_attempts(b)
+        let threshold_ok = a >= ATTEMPTS_BEFORE_LOCKOUT || da == 0
+        let upper_ok = da <= MAX_DELAY_MS && db <= MAX_DELAY_MS
+        da <= db && threshold_ok && upper_ok
+    }
+}
+
+test "verify remaining lockout decreases over time" {
+    verify.property(name: "lockout_remaining_monotone", seed: 2026, trials: 250, shrink_replays: 512) { mut t =>
+        let failures = t.uint_span(0, 40)
+        let wall = t.uint_span(1000000, 2000000)
+        let elapsed = t.uint_span(1000000, 2000000)
+        let boot = t.uint_span(1, 16)
+        let delta = t.uint_span(0, 2000000)
+        let c = ClockRead { wall_ms: wall, elapsed_ms: elapsed, boot_count: boot }
+        let s = LockoutStore { failed_attempts: failures }
+        let delay = record_failure(mut s, c)
+        let expected = delay_for_attempts(failures + 1)
+        let r0 = remaining_millis(s, c)
+        let later = ClockRead { wall_ms: wall + delta, elapsed_ms: elapsed + delta, boot_count: boot }
+        let r1 = remaining_millis(s, later)
+        let reboot = ClockRead { wall_ms: wall + delta, elapsed_ms: elapsed + delta, boot_count: boot + 1 }
+        let r2 = remaining_millis(s, reboot)
+        let expected_r1 = if delta >= expected { 0 } else { expected - delta }
+        delay == expected
+            && r0 == expected
+            && r1 == expected_r1
+            && r2 == expected_r1
+            && r1 <= r0
+            && r2 <= r0
+    }
+}

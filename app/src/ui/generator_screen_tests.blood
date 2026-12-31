@@ -1,0 +1,212 @@
+namespace app.ui.generator_screen
+
+priv fn test_on(mut s: app.AppState, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    app.ui.shell.update(mut s, msg)
+    move cmds
+}
+
+priv fn step(s: app.AppState, mut w: ui.Scene<app.ui.messages.Msg>, mut sh: ui.FakeShell) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.ui.shell.draw)
+}
+
+test "generator screen shows password options by default" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    step(s, mut w, mut sh)
+    assert !s.options.is_passphrase_mode
+    // Password controls exist: mode switch, presets, length slider and charsets.
+    let length_action = ui.key("root").child("main").child("content").child("page").child("generator").child("length").child("length_slider").child("action")
+    w.input_with(mut s, .Activate { id: length_action }, app.ui.shell.draw, test_on)
+    assert s.options.password_length == 17
+    assert s.preview_entropy > 0.0
+}
+
+test "mode switch swaps password controls for passphrase controls" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    step(s, mut w, mut sh)
+    let passphrase = ui.key("root").child("main").child("content").child("page").child("generator").child("mode").child("mode_passphrase")
+    w.input_with(mut s, .Activate { id: passphrase }, app.ui.shell.draw, test_on)
+    assert s.options.is_passphrase_mode
+    step(s, mut w, mut sh)
+    // Word count slider is now live.
+    let words_action = ui.key("root").child("main").child("content").child("page").child("generator").child("words").child("words_slider").child("action")
+    w.input_with(mut s, .Activate { id: words_action }, app.ui.shell.draw, test_on)
+    assert s.options.word_count == 6
+    // Character-set chips are not rendered in passphrase mode, so activating that id is a no-op.
+    let lower = ui.key("root").child("main").child("content").child("page").child("generator").child("charsets").child("charset_lower")
+    w.input_with(mut s, .Activate { id: lower }, app.ui.shell.draw, test_on)
+    assert s.options.lower
+    assert s.options.upper
+}
+
+test "presets apply the Android option sets" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    let presets = ui.key("root").child("main").child("content").child("page").child("generator").child("presets")
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: presets.child("presets_row0").child("preset_nist") }, app.ui.shell.draw, test_on)
+    assert !s.options.is_passphrase_mode
+    assert s.options.password_length == 24
+    assert s.options.symbols == false
+    assert s.options.exclude_similar == false
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: presets.child("presets_row1").child("preset_url") }, app.ui.shell.draw, test_on)
+    assert s.options.password_length == 16
+    assert s.options.symbols
+    assert s.options.exclude_similar
+    assert s.options.use_url_safe_symbols
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: presets.child("presets_row1").child("preset_pin") }, app.ui.shell.draw, test_on)
+    assert s.options.password_length == 6
+    assert s.options.lower == false
+    assert s.options.upper == false
+    assert s.options.digits
+    assert s.options.symbols == false
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: presets.child("presets_row0").child("preset_memorable") }, app.ui.shell.draw, test_on)
+    assert s.options.is_passphrase_mode
+    assert s.options.word_count == 5
+    assert s.options.capitalize_words
+    assert s.options.use_url_safe_symbols == false
+}
+
+test "character set chips toggle and protect the last enabled class" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    let charsets = ui.key("root").child("main").child("content").child("page").child("generator").child("charsets")
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: charsets.child("charsets_row1").child("charset_symbols") }, app.ui.shell.draw, test_on)
+    assert s.options.symbols
+    w.input_with(mut s, .Activate { id: charsets.child("charsets_row0").child("charset_upper") }, app.ui.shell.draw, test_on)
+    assert !s.options.upper
+    w.input_with(mut s, .Activate { id: charsets.child("charsets_row1").child("charset_digits") }, app.ui.shell.draw, test_on)
+    assert !s.options.digits
+    // Lower can still be removed because symbols remain enabled.
+    w.input_with(mut s, .Activate { id: charsets.child("charsets_row0").child("charset_lower") }, app.ui.shell.draw, test_on)
+    assert !s.options.lower
+    assert app.domain.options.enabled_character_set_count(s.options) == 1
+    // Symbols is now the only enabled class: the guard refuses to disable it.
+    w.input_with(mut s, .Activate { id: charsets.child("charsets_row1").child("charset_symbols") }, app.ui.shell.draw, test_on)
+    assert s.options.symbols
+    assert app.domain.options.enabled_character_set_count(s.options) == 1
+}
+
+test "switches update exclude-similar, url-safe and capitalization" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    let gen = ui.key("root").child("main").child("content").child("page").child("generator")
+
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: gen.child("advanced").child("exclude_similar").child("action") }, app.ui.shell.draw, test_on)
+    assert !s.options.exclude_similar
+    w.input_with(mut s, .Activate { id: gen.child("advanced").child("url_safe").child("action") }, app.ui.shell.draw, test_on)
+    assert s.options.use_url_safe_symbols
+
+    // Switch to passphrase mode and toggle capitalization.
+    let passphrase = gen.child("mode").child("mode_passphrase")
+    w.input_with(mut s, .Activate { id: passphrase }, app.ui.shell.draw, test_on)
+    assert s.options.is_passphrase_mode
+    step(s, mut w, mut sh)
+    w.input_with(mut s, .Activate { id: gen.child("advanced").child("capitalize").child("action") }, app.ui.shell.draw, test_on)
+    assert s.options.capitalize_words
+}
+
+test "generator sliders track the viewport width when resized" {
+    let s = app.initial()
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 560.0, 1200.0)
+    let sh = ui.FakeShell {}
+    step(s, mut w, mut sh)
+    let slider = ui.key("root").child("main").child("content").child("page").child("generator").child("length").child("length_slider")
+    let r0 = w.rect_of(slider) ?? ui.Rect.zero()
+    assert r0.w == 464.0
+
+    w.input_with(mut s, ui.Input.Resize { width: 420.0, height: 900.0 }, app.ui.shell.draw, test_on)
+    step(s, mut w, mut sh)
+    let r1 = w.rect_of(slider) ?? ui.Rect.zero()
+    assert r1.w == 324.0
+    assert r1.x + r1.w <= 420.0
+
+    w.input_with(mut s, ui.Input.Resize { width: 800.0, height: 900.0 }, app.ui.shell.draw, test_on)
+    step(s, mut w, mut sh)
+    let r2 = w.rect_of(slider) ?? ui.Rect.zero()
+    assert r2.w == 704.0
+    assert r2.x + r2.w <= 800.0
+}
+
+struct WideRecorder {
+    state: app.AppState
+    last: app.ui.messages.Msg = .DismissNotice
+    fired: bool = false
+}
+
+fn draw_wide_rec(r: WideRecorder, mut v: ui.View<app.ui.messages.Msg>) {
+    app.ui.shell.draw(r.state, mut v)
+}
+
+fn on_wide_rec(mut r: WideRecorder, move msg: app.ui.messages.Msg, move cmds: ui.Cmds<app.ui.messages.Msg>) -> ui.Cmds<app.ui.messages.Msg> {
+    r.last = msg
+    r.fired = true
+    move cmds
+}
+
+test "wide generator lays out controls and result columns" {
+    let r = WideRecorder { state: app.initial() }
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 1000.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_wide_rec)
+    let workspace = ui.key("root").child("main").child("content").child("page").child("generator").child("workspace")
+    let controls = workspace.child("controls")
+    let result_col = workspace.child("result_col")
+    let length_slider = controls.child("length").child("length_slider")
+    let actions = result_col.child("result").child("actions")
+    let c = w.rect_of(controls) ?? ui.Rect.zero()
+    let rr = w.rect_of(result_col) ?? ui.Rect.zero()
+    assert c.w > 0.0 && rr.w > 0.0
+    // Controls sit left of the result column with the 20 pt workspace gap.
+    assert c.x + c.w + 20.0 == rr.x
+    let slider = w.rect_of(length_slider) ?? ui.Rect.zero()
+    // (1000 - rail 232 - content pads 56 - gap 20) / 2 - card pads 32 = 314.
+    assert slider.w == 314.0
+    assert slider.x + slider.w <= c.x + c.w
+
+    // Empty hero offers Generate as the primary action.
+    let generate = actions.child("generate")
+    assert w.rect_of(generate).is_some()
+    w.input_with(mut r, .Activate { id: generate }, draw_wide_rec, on_wide_rec)
+    assert r.fired && r.last == .Generate
+
+    // With a secret, Copy is primary and Regenerate stays available beside it.
+    r.state.record_generated("wide-secret", 24, 90.0)
+    w.invalidate()
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, draw_wide_rec)
+    let copy = actions.child("copy")
+    let regenerate = actions.child("regenerate")
+    assert w.rect_of(copy).is_some() && w.rect_of(regenerate).is_some()
+    w.input_with(mut r, .Activate { id: copy }, draw_wide_rec, on_wide_rec)
+    assert r.last == .CopyCurrent
+    w.input_with(mut r, .Activate { id: regenerate }, draw_wide_rec, on_wide_rec)
+    assert r.last == .Regenerate
+}
+
+test "wide generator recent preview lists earlier secrets" {
+    let s = app.initial()
+    s.record_generated("first-secret", 24, 90.0)
+    s.record_generated("second-secret", 24, 90.0)
+    let w = ui.Scene.open<app.ui.messages.Msg>(256, 1000.0, 700.0)
+    let sh = ui.FakeShell {}
+    step(s, mut w, mut sh)
+    let recent = ui.key("root").child("main").child("content").child("page").child("generator").child("workspace").child("result_col").child("recent_preview")
+    w.input_with(mut s, .Activate { id: recent.child("recent_list").child("recent_entry1") }, app.ui.shell.draw, test_on)
+    assert s.generated_password == "second-secret"
+}

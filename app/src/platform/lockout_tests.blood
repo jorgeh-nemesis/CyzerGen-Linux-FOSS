@@ -1,0 +1,107 @@
+namespace app.platform.lockout
+
+fn clock(wall: u64, elapsed: u64, boot: u64) -> ClockRead {
+    ClockRead { wall_ms: wall, elapsed_ms: elapsed, boot_count: boot }
+}
+
+test "delay schedule matches Android constants" {
+    assert delay_for_attempts(0) == 0
+    assert delay_for_attempts(1) == 0
+    assert delay_for_attempts(4) == 0
+    assert delay_for_attempts(5) == 30_000
+    assert delay_for_attempts(6) == 60_000
+    assert delay_for_attempts(7) == 120_000
+    assert delay_for_attempts(8) == 240_000
+    assert delay_for_attempts(9) == 480_000
+    assert delay_for_attempts(10) == 960_000
+    assert delay_for_attempts(11) == 1_800_000
+    assert delay_for_attempts(12) == 1_800_000
+    assert delay_for_attempts(40) == 1_800_000
+    assert delay_for_attempts(1000) == 1_800_000
+}
+
+test "first four failures are free, fifth starts lockout" {
+    let s = LockoutStore {}
+    let c = clock(1_000_000, 500, 7)
+    for _i in 0..4 {
+        assert record_failure(mut s, c) == 0
+        assert !is_locked_out(s, c)
+        assert remaining_millis(s, c) == 0
+    }
+    assert s.failed_attempts == 4
+    assert record_failure(mut s, c) == 30_000
+    assert s.failed_attempts == 5
+    assert s.wall_deadline_ms == 1_030_000
+    assert s.elapsed_deadline_ms == 30_500
+    assert s.boot_count == 7
+    assert is_locked_out(s, c)
+    assert remaining_millis(s, c) == 30_000
+}
+
+test "same boot uses monotonic clock, ignores wall changes" {
+    let s = LockoutStore { failed_attempts: 4 }
+    let c = clock(50_000, 10_000, 3)
+    assert record_failure(mut s, c) == 30_000
+    // Wall clock jumps forward: monotonic deadline still holds.
+    assert remaining_millis(s, clock(9_999_999, 15_000, 3)) == 25_000
+    // Wall clock jumps backward: still bounded and based on monotonic.
+    assert remaining_millis(s, clock(1, 25_000, 3)) == 15_000
+    // Monotonic reaches deadline.
+    assert remaining_millis(s, clock(1, 40_000, 3)) == 0
+    assert remaining_millis(s, clock(1, 60_000, 3)) == 0
+    assert !is_locked_out(s, clock(1, 60_000, 3))
+}
+
+test "reboot falls back to wall clock" {
+    let s = LockoutStore { failed_attempts: 5 }
+    let c = clock(100_000, 10_000, 3)
+    let _ = record_failure(mut s, c)
+    // boot count changed to 4: wall deadline 130_000 applies.
+    assert remaining_millis(s, clock(110_000, 0, 4)) == 50_000
+    assert remaining_millis(s, clock(160_000, 0, 4)) == 0
+    // boot_count 0 means platform does not report: wall clock.
+    assert remaining_millis(s, clock(140_000, 0, 0)) == 20_000
+}
+
+test "rollback cannot extend wait beyond maximum" {
+    let s = LockoutStore { failed_attempts: 8 }
+    let c = clock(1_000_000, 100, 2)
+    // Attempt 9: delay 480_000.
+    assert record_failure(mut s, c) == 480_000
+    // Wall clock rolled way back: remaining clamped to MAX_DELAY_MS.
+    assert remaining_millis(s, clock(0, 0, 0)) == 1_480_000
+    // Arbitrary huge deadline also clamped.
+    let huge = LockoutStore { failed_attempts: 5, wall_deadline_ms: std.u64.MAX, boot_count: 0 }
+    assert remaining_millis(huge, clock(0, 0, 0)) == MAX_DELAY_MS
+}
+
+test "repeated failures double delays and cap at 30 minutes" {
+    let s = LockoutStore {}
+    let c = clock(1000, 1000, 1)
+    let expected: [u64; 8] = [0, 0, 0, 0, 30_000, 60_000, 120_000, 240_000]
+    for i in 0..8 {
+        assert record_failure(mut s, c) == expected[i]
+    }
+    assert record_failure(mut s, c) == 480_000
+    assert record_failure(mut s, c) == 960_000
+    assert record_failure(mut s, c) == 1_800_000
+    assert record_failure(mut s, c) == 1_800_000
+}
+
+test "success resets counter and deadlines" {
+    let s = LockoutStore {}
+    let c = clock(5000, 2000, 9)
+    for _i in 0..7 {
+        let _ = record_failure(mut s, c)
+    }
+    assert s.failed_attempts == 7
+    assert is_locked_out(s, c)
+    record_success(mut s)
+    assert s.failed_attempts == 0
+    assert s.wall_deadline_ms == 0
+    assert s.elapsed_deadline_ms == 0
+    assert s.boot_count == 0
+    assert !is_locked_out(s, c)
+    // Next failure is free again.
+    assert record_failure(mut s, c) == 0
+}

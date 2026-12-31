@@ -1,0 +1,183 @@
+namespace app.platform.keyring
+
+struct FakeKeyringState {
+    available: bool
+    has_key: bool
+    key_hex: str
+    store_calls: u64
+    delete_calls: u64
+}
+
+service KeyringControl {
+    fn reset(available: bool);
+    fn seed(hex: str);
+    fn store_calls() -> u64;
+    fn delete_calls() -> u64;
+    fn has_key() -> bool;
+    fn current_hex() -> str;
+}
+
+layer FakeKeyring: Keyring, KeyringControl {
+    let state: std.sync.Shared<std.sync.Mutex<FakeKeyringState>> =
+        std.sync.Shared.new_mutex<FakeKeyringState>(FakeKeyringState {
+            available: true, has_key: false, key_hex: "",
+            store_calls: 0, delete_calls: 0,
+        })
+
+    fn reset(available: bool) {
+        std.sync.Shared.with_mutex<FakeKeyringState, ()>(state) { mut d =>
+            d.available = available
+            d.has_key = false
+            d.key_hex = ""
+            d.store_calls = 0
+            d.delete_calls = 0
+        }
+    }
+
+    fn seed(hex: str) {
+        std.sync.Shared.with_mutex<FakeKeyringState, ()>(state) { mut d =>
+            d.available = true
+            d.has_key = true
+            d.key_hex = hex.clone()
+        }
+    }
+
+    fn store_calls() -> u64 {
+        std.sync.Shared.with_mutex<FakeKeyringState, u64>(state) { mut d => d.store_calls }
+    }
+
+    fn delete_calls() -> u64 {
+        std.sync.Shared.with_mutex<FakeKeyringState, u64>(state) { mut d => d.delete_calls }
+    }
+
+    fn has_key() -> bool {
+        std.sync.Shared.with_mutex<FakeKeyringState, bool>(state) { mut d => d.has_key }
+    }
+
+    fn current_hex() -> str {
+        std.sync.Shared.with_mutex<FakeKeyringState, str>(state) { mut d => d.key_hex.clone() }
+    }
+
+    fn lookup() -> KeyLookup {
+        std.sync.Shared.with_mutex<FakeKeyringState, KeyLookup>(state) { mut d =>
+            if !d.available {
+                return KeyLookup.Unavailable
+            }
+            if !d.has_key {
+                return KeyLookup.Missing
+            }
+            let out = Vec.with_capacity<u8>(32)
+            let n = try {
+                out.push_hex_decoded(d.key_hex)?
+            } catch {
+                std.Malformed => return KeyLookup.Unavailable,
+            }
+            if n != 32 {
+                return KeyLookup.Unavailable
+            }
+            KeyLookup.Found(out)
+        }
+    }
+
+    fn store(key: [u8]) -> KeyStoreResult {
+        std.sync.Shared.with_mutex<FakeKeyringState, KeyStoreResult>(state) { mut d =>
+            if !d.available {
+                return KeyStoreResult.Unavailable
+            }
+            d.store_calls = d.store_calls + 1
+            d.key_hex = std.enc.hex_str(key)
+            d.has_key = true
+            KeyStoreResult.Ok
+        }
+    }
+
+    fn delete() -> bool {
+        std.sync.Shared.with_mutex<FakeKeyringState, bool>(state) { mut d =>
+            d.delete_calls = d.delete_calls + 1
+            if !d.available {
+                return false
+            }
+            d.has_key = false
+            d.key_hex = ""
+            true
+        }
+    }
+}
+
+test "get_or_create creates and persists a 32-byte key" {
+    provide { FakeKeyring, app.platform.crypto_ffi.Sodium } {
+        KeyringControl.reset(true)
+        let first = match get_or_create() {
+            .Key(k) => k,
+            .Unavailable => {
+                assert false
+                Vec.zeroed_u8(0)
+            }
+        }
+        assert first.len() == 32
+        assert KeyringControl.store_calls() == 1
+        assert KeyringControl.has_key()
+        assert KeyringControl.current_hex().len() == 64
+        let second = match get_or_create() {
+            .Key(k) => k,
+            .Unavailable => {
+                assert false
+                Vec.zeroed_u8(0)
+            }
+        }
+        assert second.view_of() == first.view_of()
+        assert KeyringControl.store_calls() == 1
+    }
+}
+
+test "existing key is returned without creating a new one" {
+    provide { FakeKeyring, app.platform.crypto_ffi.Sodium } {
+        KeyringControl.reset(true)
+        KeyringControl.seed("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+        let k = match get_or_create() {
+            .Key(k) => k,
+            .Unavailable => {
+                assert false
+                Vec.zeroed_u8(0)
+            }
+        }
+        assert std.enc.hex_str(k.view_of()) == "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        assert KeyringControl.store_calls() == 0
+    }
+}
+
+test "missing keyring reports unavailable and stores nothing" {
+    provide { FakeKeyring, app.platform.crypto_ffi.Sodium } {
+        KeyringControl.reset(false)
+        let r = get_or_create()
+        assert r is KeyResult.Unavailable
+        assert !KeyringControl.has_key()
+        assert KeyringControl.delete_calls() == 0
+        assert !forget_key()
+        assert KeyringControl.delete_calls() == 1
+    }
+}
+
+test "forget_key deletes stored key" {
+    provide { FakeKeyring, app.platform.crypto_ffi.Sodium } {
+        KeyringControl.reset(true)
+        let _ = get_or_create()
+        assert KeyringControl.has_key()
+        assert forget_key()
+        assert !KeyringControl.has_key()
+        // Next call creates a fresh key.
+        let _ = get_or_create()
+        assert KeyringControl.has_key()
+        assert KeyringControl.store_calls() == 2
+    }
+}
+
+test "malformed stored hex is treated as unavailable" {
+    provide { FakeKeyring, app.platform.crypto_ffi.Sodium } {
+        KeyringControl.reset(true)
+        KeyringControl.seed("zz")
+        let r = get_or_create()
+        assert r is KeyResult.Unavailable
+        assert KeyringControl.store_calls() == 0
+    }
+}
