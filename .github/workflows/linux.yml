@@ -25,6 +25,7 @@ jobs:
         run: |
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.blood/bin:$PATH"
           blood --version
 
       - name: Install native build libraries
