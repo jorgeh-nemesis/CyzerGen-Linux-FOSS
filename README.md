@@ -17,6 +17,35 @@ tabs and single-column form. Sliders, tabs, lock/wizard overlays and scrolling
 follow the live viewport. The shipping app has **no network
 capability** (no `.Net` in `app/package.blood`) and uses only local storage.
 
+## Download
+
+Prebuilt artifacts are attached to the GitHub prerelease:
+
+**https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS/releases/tag/v0.1.0-lab.1**
+
+- **Portable tarball (recommended for most distros, including Linux Mint 22):**
+  `cyzer-gen-0.1.0-lab.1-linux-x86_64.tar.gz` — bundles the binary, private
+  libs, fonts and brand icon; requires x86_64, glibc ≥ 2.38, Wayland/X11 and
+  Vulkan plus the runtime packages below.
+- **Fedora RPM:** `cyzer-gen-0.1.0-lab.1.fc45.x86_64.rpm` — convenience package
+  for Fedora; installs the same binary and assets from the tarball.
+
+```sh
+# Portable tarball
+curl -LO https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS/releases/download/v0.1.0-lab.1/cyzer-gen-0.1.0-lab.1-linux-x86_64.tar.gz
+sha256sum -c cyzer-gen-0.1.0-lab.1-linux-x86_64.tar.gz.sha256
+tar -xzf cyzer-gen-0.1.0-lab.1-linux-x86_64.tar.gz
+cd cyzer-gen-0.1.0-lab.1-linux-x86_64
+sha256sum -c SHA256SUMS
+./cyzer-gen
+```
+
+```sh
+# Fedora RPM
+curl -LO https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS/releases/download/v0.1.0-lab.1/cyzer-gen-0.1.0-lab.1.fc45.x86_64.rpm
+sudo dnf install ./cyzer-gen-0.1.0-lab.1.fc45.x86_64.rpm
+```
+
 Project plan and task tracking: [`PLAN.md`](PLAN.md).
 Baseline scope and deliberate desktop gaps: [`docs/SCOPE.md`](docs/SCOPE.md).
 

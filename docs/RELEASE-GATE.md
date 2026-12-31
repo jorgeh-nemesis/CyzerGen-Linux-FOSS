@@ -2,10 +2,11 @@
 
 - **Date:** 2026-12-31
 - **Release type:** experimental Lab build (`0.1.0-lab.1`), x86_64
-- **Owner approval status:** **pending** — source repository exists at
-  `https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS`; no tag, GitHub
-  release or artifact upload has been created. Publication requires explicit
-  owner approval.
+- **Owner approval status:** **approved** — owner approved creating the public
+  source repository `https://github.com/jorgeh-nemesis/CyzerGen-Linux-FOSS` and
+  publishing download artifacts via GitHub; tag and prerelease
+  `v0.1.0-lab.1` were published with the portable tarball, Fedora RPM and
+  `.sha256` assets on 2026-12-31.
 - **Sign-off:** recorded by the owner, not automated (leave
   `Owner sign-off: ______` until approved).
 
@@ -151,11 +152,14 @@
 
 ## Verdict
 
-**Ready for owner review as an experimental `0.1.0-lab.1` Lab artifact.**
-Not published. No blocking security finding. All automated gates green on
-the final tree; the only unchecked plan task is the manual visual QA matrix
+**Published as an experimental `0.1.0-lab.1` Lab prerelease with owner
+approval.** No blocking security finding. All automated gates green on the
+final tree; the only unchecked plan task is the manual visual QA matrix
 (P4-09), which has partial live screenshot evidence and remaining screens
 covered by headless tests. Portable tarball and Fedora RPM are both built,
-checksummed and smoke-tested in clean containers.
+checksummed and attached to the GitHub prerelease; clean-container smoke was
+run on the 2026-12-30 packaging build, with the final 2026-12-31 redesign
+rebuild verified on the host for checksums, layout and launch (clean-container
+rerun remains pending).
 
 - Owner sign-off: ______________________  Date: ____________
